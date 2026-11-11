@@ -156,13 +156,29 @@ class _ContactRow extends StatelessWidget {
   /// Gọi điện bằng url_launcher
   Future<void> _callPhone(BuildContext context) async {
     final cleaned = phone.replaceAll(RegExp(r'[\s\-]'), '');
+    if (cleaned.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Chưa có số điện thoại để gọi.')),
+      );
+      return;
+    }
+
     final uri = Uri.parse('tel:$cleaned');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri);
-    } else {
+    try {
+      final launched = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Không thể mở ứng dụng Điện thoại.')),
+        );
+      }
+    } catch (error) {
+      debugPrint('Không thể mở ứng dụng Điện thoại: $error');
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Không thể thực hiện cuộc gọi')),
+          const SnackBar(content: Text('Không thể mở ứng dụng Điện thoại.')),
         );
       }
     }

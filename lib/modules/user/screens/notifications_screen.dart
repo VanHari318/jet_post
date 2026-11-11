@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../../core/constants/app_colors.dart';
-import '../../../core/constants/app_enums.dart';
 import '../../../models/system_notification_model.dart';
 import '../../../models/user_model.dart';
 import '../../../models/user_notification_model.dart';
@@ -70,7 +69,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             ),
             body: TabBarView(
               children: [
-                _BroadcastList(role: user.role),
+                _BroadcastList(user: user),
                 _OrderNotificationList(user: user),
               ],
             ),
@@ -81,15 +80,34 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 }
 
-class _BroadcastList extends StatelessWidget {
-  final UserRole role;
+class _BroadcastList extends StatefulWidget {
+  final UserModel user;
 
-  const _BroadcastList({required this.role});
+  const _BroadcastList({required this.user});
+
+  @override
+  State<_BroadcastList> createState() => _BroadcastListState();
+}
+
+class _BroadcastListState extends State<_BroadcastList> {
+  late final Stream<List<SystemNotificationModel>> _broadcastStream;
+  late final Stream<Set<String>> _readStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _broadcastStream = NotificationService.instance.watchBroadcasts(
+      widget.user.role,
+    );
+    _readStream = NotificationService.instance.watchReadNotificationKeys(
+      widget.user.id,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<List<SystemNotificationModel>>(
-      stream: NotificationService.instance.watchBroadcasts(role),
+      stream: _broadcastStream,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return _StreamError(message: '${snapshot.error}');
@@ -99,17 +117,40 @@ class _BroadcastList extends StatelessWidget {
         }
         final items = snapshot.data!;
         if (items.isEmpty) return const _EmptyNotifications();
-        return ListView.builder(
-          padding: const EdgeInsets.all(16),
-          itemCount: items.length,
-          itemBuilder: (context, index) {
-            final item = items[index];
-            return _NotificationCard(
-              title: item.title,
-              body: item.body,
-              createdAt: item.createdAt,
-              icon: Icons.local_offer_outlined,
-              color: AppColors.secondary,
+        return StreamBuilder<Set<String>>(
+          stream: _readStream,
+          builder: (context, readSnapshot) {
+            if (readSnapshot.hasError) {
+              return _StreamError(message: '${readSnapshot.error}');
+            }
+            if (!readSnapshot.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final readKeys = readSnapshot.data!;
+            return ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: items.length,
+              itemBuilder: (context, index) {
+                final item = items[index];
+                final readKey = NotificationService.instance.readKey(
+                  NotificationService.broadcastReadType,
+                  item.id,
+                );
+                return _NotificationCard(
+                  title: item.title,
+                  body: item.body,
+                  createdAt: item.createdAt,
+                  icon: Icons.local_offer_outlined,
+                  color: AppColors.secondary,
+                  isRead: readKeys.contains(readKey),
+                  onTap: () => _markRead(
+                    context,
+                    userId: widget.user.id,
+                    type: NotificationService.broadcastReadType,
+                    notificationId: item.id,
+                  ),
+                );
+              },
             );
           },
         );
@@ -118,15 +159,34 @@ class _BroadcastList extends StatelessWidget {
   }
 }
 
-class _OrderNotificationList extends StatelessWidget {
+class _OrderNotificationList extends StatefulWidget {
   final UserModel user;
 
   const _OrderNotificationList({required this.user});
 
   @override
+  State<_OrderNotificationList> createState() => _OrderNotificationListState();
+}
+
+class _OrderNotificationListState extends State<_OrderNotificationList> {
+  late final Stream<List<UserNotificationModel>> _orderStream;
+  late final Stream<Set<String>> _readStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _orderStream = NotificationService.instance.watchOrderNotifications(
+      widget.user.id,
+    );
+    _readStream = NotificationService.instance.watchReadNotificationKeys(
+      widget.user.id,
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     return StreamBuilder<List<UserNotificationModel>>(
-      stream: NotificationService.instance.watchOrderNotifications(user.id),
+      stream: _orderStream,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return _StreamError(message: '${snapshot.error}');
@@ -136,21 +196,64 @@ class _OrderNotificationList extends StatelessWidget {
         }
         final items = snapshot.data!;
         if (items.isEmpty) return const _EmptyNotifications();
-        return ListView.builder(
-          padding: const EdgeInsets.all(16),
-          itemCount: items.length,
-          itemBuilder: (context, index) {
-            final item = items[index];
-            return _NotificationCard(
-              title: item.title,
-              body: item.body,
-              createdAt: item.createdAt,
-              icon: Icons.receipt_long_outlined,
-              color: AppColors.primary,
+        return StreamBuilder<Set<String>>(
+          stream: _readStream,
+          builder: (context, readSnapshot) {
+            if (readSnapshot.hasError) {
+              return _StreamError(message: '${readSnapshot.error}');
+            }
+            if (!readSnapshot.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final readKeys = readSnapshot.data!;
+            return ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: items.length,
+              itemBuilder: (context, index) {
+                final item = items[index];
+                final readKey = NotificationService.instance.readKey(
+                  NotificationService.orderReadType,
+                  item.id,
+                );
+                return _NotificationCard(
+                  title: item.title,
+                  body: item.body,
+                  createdAt: item.createdAt,
+                  icon: Icons.receipt_long_outlined,
+                  color: AppColors.primary,
+                  isRead: readKeys.contains(readKey),
+                  onTap: () => _markRead(
+                    context,
+                    userId: widget.user.id,
+                    type: NotificationService.orderReadType,
+                    notificationId: item.id,
+                  ),
+                );
+              },
             );
           },
         );
       },
+    );
+  }
+}
+
+Future<void> _markRead(
+  BuildContext context, {
+  required String userId,
+  required String type,
+  required String notificationId,
+}) async {
+  try {
+    await NotificationService.instance.markNotificationRead(
+      uid: userId,
+      type: type,
+      notificationId: notificationId,
+    );
+  } catch (error) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Không thể cập nhật trạng thái đã đọc: $error')),
     );
   }
 }
@@ -161,6 +264,8 @@ class _NotificationCard extends StatelessWidget {
   final DateTime createdAt;
   final IconData icon;
   final Color color;
+  final bool isRead;
+  final VoidCallback onTap;
 
   const _NotificationCard({
     required this.title,
@@ -168,18 +273,32 @@ class _NotificationCard extends StatelessWidget {
     required this.createdAt,
     required this.icon,
     required this.color,
+    required this.isRead,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
+      color: isRead
+          ? Theme.of(context).colorScheme.surface
+          : Colors.red.withAlpha(18),
       child: ListTile(
+        onTap: isRead ? null : onTap,
         leading: CircleAvatar(
           backgroundColor: color.withAlpha(25),
           child: Icon(icon, color: color),
         ),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
+        trailing: isRead
+            ? null
+            : const Icon(Icons.circle, color: Colors.red, size: 10),
+        title: Text(
+          title,
+          style: TextStyle(
+            fontWeight: isRead ? FontWeight.w500 : FontWeight.bold,
+          ),
+        ),
         subtitle: Padding(
           padding: const EdgeInsets.only(top: 5),
           child: Text(

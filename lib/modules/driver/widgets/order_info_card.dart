@@ -45,13 +45,50 @@ class OrderInfoCard extends StatelessWidget {
     required this.price,
   });
 
-  /// Mở Google Maps chỉ đường đến tọa độ chỉ định
-  Future<void> _openGoogleMaps(double lat, double lng) async {
-    final uri = Uri.parse(
-      'https://www.google.com/maps/dir/?api=1&destination=$lat,$lng&travelmode=driving',
+  /// Mở Google Maps chỉ đường đến tọa độ, hoặc tìm địa chỉ nếu thiếu tọa độ.
+  Future<void> _openGoogleMaps(
+    BuildContext context,
+    double lat,
+    double lng,
+    String address,
+  ) async {
+    final hasCoordinates =
+        lat.isFinite &&
+        lng.isFinite &&
+        lat.abs() <= 90 &&
+        lng.abs() <= 180 &&
+        (lat.abs() > 0.5 || lng.abs() > 0.5);
+    final destination = hasCoordinates ? '$lat,$lng' : address.trim();
+    if (destination.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Đơn hàng chưa có địa chỉ điểm đến.')),
+      );
+      return;
+    }
+
+    final uri = Uri.https(
+      'www.google.com',
+      '/maps/dir/',
+      {
+        'api': '1',
+        'destination': destination,
+        'travelmode': 'driving',
+      },
     );
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    try {
+      final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!launched && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Không thể mở Google Maps trên thiết bị này.')),
+        );
+      }
+    } catch (error) {
+      debugPrint('Không thể mở Google Maps: $error');
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Không thể mở Google Maps trên thiết bị này.')),
+        );
+      }
     }
   }
 
@@ -112,7 +149,12 @@ class OrderInfoCard extends StatelessWidget {
               label: pickupLabel,
               address: pickupAddress,
               isDark: isDark,
-              onMapTap: () => _openGoogleMaps(pickupLat, pickupLng),
+              onMapTap: () => _openGoogleMaps(
+                context,
+                pickupLat,
+                pickupLng,
+                pickupAddress,
+              ),
             ),
 
             const Padding(
@@ -134,7 +176,12 @@ class OrderInfoCard extends StatelessWidget {
               label: dropoffLabel,
               address: dropoffAddress,
               isDark: isDark,
-              onMapTap: () => _openGoogleMaps(dropoffLat, dropoffLng),
+              onMapTap: () => _openGoogleMaps(
+                context,
+                dropoffLat,
+                dropoffLng,
+                dropoffAddress,
+              ),
             ),
           ],
         ),

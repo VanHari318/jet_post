@@ -14,6 +14,7 @@ import '../../../models/saved_address_model.dart';
 import '../../../models/user_model.dart';
 import '../../../routes/app_routes.dart';
 import '../../user/services/user_service.dart';
+import '../../user/widgets/notification_badge_icon.dart';
 import '../services/customer_service.dart';
 import '../widgets/quick_address_chips.dart';
 import '../widgets/service_selection_card.dart';
@@ -113,7 +114,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.notifications_none),
+            icon: NotificationBadgeIcon(
+              uid: _currentUser?.id,
+              role: _currentUser?.role ?? UserRole.customer,
+            ),
             tooltip: 'Thông báo',
             onPressed: () =>
                 Navigator.pushNamed(context, AppRoutes.notifications),

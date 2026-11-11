@@ -8,6 +8,43 @@ class NotificationService {
   NotificationService._();
   static final NotificationService instance = NotificationService._();
 
+  static const String broadcastReadType = 'broadcast';
+  static const String orderReadType = 'order';
+  static const String _readStatesCollection = 'user_notification_reads';
+
+  String readKey(String type, String notificationId) =>
+      '$type:$notificationId';
+
+  Stream<Set<String>> watchReadNotificationKeys(String uid) {
+    return FirebaseService.firestore
+        .collection(_readStatesCollection)
+        .where('recipientUid', isEqualTo: uid)
+        .snapshots()
+        .map(
+          (snapshot) => snapshot.docs
+              .map((doc) => doc.data()['notificationKey'] as String?)
+              .whereType<String>()
+              .toSet(),
+        );
+  }
+
+  Future<void> markNotificationRead({
+    required String uid,
+    required String type,
+    required String notificationId,
+  }) async {
+    final key = readKey(type, notificationId);
+    final documentId = '${uid}_${Uri.encodeComponent(key)}';
+    await FirebaseService.firestore
+        .collection(_readStatesCollection)
+        .doc(documentId)
+        .set({
+          'recipientUid': uid,
+          'notificationKey': key,
+          'readAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+  }
+
   Stream<List<SystemNotificationModel>> watchBroadcasts(UserRole role) {
     final targetGroup = role == UserRole.driver ? 'DRIVERS' : 'CUSTOMERS';
     return FirebaseService.firestore

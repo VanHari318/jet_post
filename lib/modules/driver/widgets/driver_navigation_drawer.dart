@@ -1,6 +1,9 @@
 ﻿import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/constants/app_enums.dart';
+import '../../../core/services/firebase_service.dart';
 import '../../../routes/app_routes.dart';
+import '../../user/widgets/notification_badge_icon.dart';
 
 class DriverNavigationDrawer extends StatelessWidget {
   final String driverName;
@@ -128,6 +131,10 @@ class DriverNavigationDrawer extends StatelessWidget {
             ),
             _DrawerItem(
               icon: Icons.notifications_none,
+              leadingWidget: NotificationBadgeIcon(
+                uid: FirebaseService.currentUserId,
+                role: UserRole.driver,
+              ),
               title: 'Thông báo',
               selected: currentRoute == AppRoutes.notifications,
               onTap: () => _openRoute(context, AppRoutes.notifications),
@@ -172,12 +179,14 @@ class DriverNavigationDrawer extends StatelessWidget {
 
 class _DrawerItem extends StatelessWidget {
   final IconData icon;
+  final Widget? leadingWidget;
   final String title;
   final bool selected;
   final VoidCallback onTap;
 
   const _DrawerItem({
     required this.icon,
+    this.leadingWidget,
     required this.title,
     required this.selected,
     required this.onTap,
@@ -186,7 +195,7 @@ class _DrawerItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      leading: Icon(icon),
+      leading: leadingWidget ?? Icon(icon),
       title: Text(title),
       selected: selected,
       selectedColor: AppColors.primary,

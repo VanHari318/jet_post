@@ -7,6 +7,7 @@ import '../../../core/utils/app_logger.dart';
 import '../../../models/user_model.dart';
 import '../../../routes/app_routes.dart';
 import '../services/user_service.dart';
+import '../widgets/notification_badge_icon.dart';
 import 'kyc_pending_screen.dart';
 import 'login_screen.dart';
 
@@ -215,7 +216,10 @@ class _WelcomeGateScreenState extends State<WelcomeGateScreen> {
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.notifications_none),
+            icon: NotificationBadgeIcon(
+              uid: _currentUser?.id,
+              role: _currentUser?.role ?? UserRole.customer,
+            ),
             tooltip: 'Thông báo',
             onPressed: () =>
                 Navigator.pushNamed(context, AppRoutes.notifications),

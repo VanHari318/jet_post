@@ -424,8 +424,13 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen>
       final driver = await UserService.instance.getDriverProfile(user.id);
       if (!mounted) return;
 
-      if (driver == null ||
-          driver.status == DriverApprovalStatus.pendingApproval) {
+      if (driver == null) {
+        Navigator.pushNamedAndRemoveUntil(
+          context,
+          AppRoutes.driverKyc,
+          (route) => false,
+        );
+      } else if (driver.status == DriverApprovalStatus.pendingApproval) {
         Navigator.pushNamedAndRemoveUntil(
           context,
           AppRoutes.kycPending,
@@ -1274,7 +1279,7 @@ class _PhoneAuthScreenState extends State<PhoneAuthScreen>
                 onPressed: () {
                   setState(() {
                     _emailController.text = 'admin@jetpost.vn';
-                    _passwordController.text = '123456';
+                    _passwordController.text = 'admin123';
                   });
                 },
               ),
