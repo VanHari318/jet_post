@@ -653,6 +653,7 @@ class CustomerService {
   Future<void> addSavedAddress({
     required String userId,
     required AddressLabel label,
+    String? customName,
     required String addressText,
     required double lat,
     required double lng,
@@ -663,8 +664,11 @@ class CustomerService {
           .doc(userId)
           .collection(FirebaseService.subSavedAddresses);
 
+      final trimmedName = customName?.trim();
       await colRef.add({
         'label': label.toFirestore(),
+        if (trimmedName != null && trimmedName.isNotEmpty)
+          'customName': trimmedName,
         'addressText': addressText,
         'lat': lat,
         'lng': lng,
@@ -674,6 +678,8 @@ class CustomerService {
       AppLogger.userAction('CustomerService', 'Lưu địa chỉ quen thuộc mới', {
         'userId': userId,
         'label': label.toFirestore(),
+        if (trimmedName != null && trimmedName.isNotEmpty)
+          'customName': trimmedName,
         'address': addressText,
       });
     } catch (e) {

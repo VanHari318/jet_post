@@ -3,6 +3,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_enums.dart';
+import '../../../core/network/openroute_client.dart';
 import '../../../core/utils/app_dialogs.dart';
 import '../../../models/delivery_model.dart';
 import '../../../models/driver_model.dart';
@@ -34,6 +35,63 @@ class LiveTrackingScreen extends StatefulWidget {
 class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
   final MapController _mapController = MapController();
   bool _hasShownCompletionDialog = false;
+  List<LatLng> _routePoints = [];
+  String? _loadedRouteKey;
+  bool _mapReady = false;
+  bool _hasFittedInitialBounds = false;
+
+  bool _isValidCoord(double lat, double lng) =>
+      lat.abs() > 0.5 && lng.abs() > 0.5;
+
+  Future<void> _ensureRouteLoaded(LatLng pickup, LatLng dropoff) async {
+    if (!_isValidCoord(pickup.latitude, pickup.longitude) ||
+        !_isValidCoord(dropoff.latitude, dropoff.longitude)) {
+      return;
+    }
+    final key =
+        '${pickup.latitude.toStringAsFixed(4)},${pickup.longitude.toStringAsFixed(4)}_'
+        '${dropoff.latitude.toStringAsFixed(4)},${dropoff.longitude.toStringAsFixed(4)}';
+    if (_loadedRouteKey == key) return;
+    _loadedRouteKey = key;
+
+    try {
+      final route = await OpenRouteClient.getDirections(pickup, dropoff);
+      if (!mounted) return;
+      setState(() {
+        _routePoints = route.polylinePoints.isNotEmpty
+            ? route.polylinePoints
+            : [pickup, dropoff];
+      });
+      if (_mapReady) {
+        _fitRouteBounds(pickup, dropoff);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _routePoints = [pickup, dropoff]);
+    }
+  }
+
+  void _fitRouteBounds(LatLng pickup, LatLng dropoff, [LatLng? driverPos]) {
+    if (!_mapReady) return;
+    final points = <LatLng>[
+      if (_isValidCoord(pickup.latitude, pickup.longitude)) pickup,
+      if (_isValidCoord(dropoff.latitude, dropoff.longitude)) dropoff,
+      if (driverPos != null &&
+          _isValidCoord(driverPos.latitude, driverPos.longitude))
+        driverPos,
+    ];
+    if (points.length >= 2) {
+      final bottomPad = MediaQuery.of(context).size.height * 0.44;
+      _mapController.fitCamera(
+        CameraFit.bounds(
+          bounds: LatLngBounds.fromPoints(points),
+          padding: EdgeInsets.fromLTRB(44, 80, 44, bottomPad),
+        ),
+      );
+    } else if (points.length == 1) {
+      _mapController.move(points.first, 15.0);
+    }
+  }
 
   Future<void> _handleCancelTrip(
     BuildContext context,
@@ -259,6 +317,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final pickupPoint = LatLng(pickupLat, pickupLng);
     final dropoffPoint = LatLng(dropoffLat, dropoffLng);
+    _ensureRouteLoaded(pickupPoint, dropoffPoint);
 
     return Scaffold(
       body: Stack(
@@ -272,8 +331,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
               final driver = driverSnapshot.data;
               final driverLatLng =
                   driver != null &&
-                      driver.currentLat != 0.0 &&
-                      driver.currentLng != 0.0
+                      _isValidCoord(driver.currentLat, driver.currentLng)
                   ? LatLng(driver.currentLat, driver.currentLng)
                   : pickupPoint;
 
@@ -282,8 +340,22 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
               return FlutterMap(
                 mapController: _mapController,
                 options: MapOptions(
-                  initialCenter: driverLatLng,
+                  initialCenter: _isValidCoord(
+                          driverLatLng.latitude, driverLatLng.longitude)
+                      ? driverLatLng
+                      : const LatLng(21.0285, 105.8542),
                   initialZoom: 15.0,
+                  onMapReady: () {
+                    _mapReady = true;
+                    if (!_hasFittedInitialBounds) {
+                      _hasFittedInitialBounds = true;
+                      _fitRouteBounds(
+                        pickupPoint,
+                        dropoffPoint,
+                        driver != null ? driverLatLng : null,
+                      );
+                    }
+                  },
                 ),
                 children: [
                   TileLayer(
@@ -294,30 +366,44 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
                     userAgentPackageName: 'com.example.jet_post',
                     maxZoom: 18,
                   ),
+                  if (_routePoints.length >= 2)
+                    PolylineLayer(
+                      polylines: [
+                        Polyline(
+                          points: _routePoints,
+                          strokeWidth: 4.5,
+                          color: AppColors.routePolyline,
+                        ),
+                      ],
+                    ),
                   MarkerLayer(
                     markers: [
                       // Marker điểm đón
-                      Marker(
-                        point: pickupPoint,
-                        width: 40,
-                        height: 40,
-                        child: const Icon(
-                          Icons.person_pin_circle,
-                          color: AppColors.primary,
-                          size: 36,
+                      if (_isValidCoord(
+                          pickupPoint.latitude, pickupPoint.longitude))
+                        Marker(
+                          point: pickupPoint,
+                          width: 40,
+                          height: 40,
+                          child: const Icon(
+                            Icons.person_pin_circle,
+                            color: AppColors.primary,
+                            size: 36,
+                          ),
                         ),
-                      ),
                       // Marker điểm đến
-                      Marker(
-                        point: dropoffPoint,
-                        width: 40,
-                        height: 40,
-                        child: const Icon(
-                          Icons.location_on,
-                          color: AppColors.secondary,
-                          size: 36,
+                      if (_isValidCoord(
+                          dropoffPoint.latitude, dropoffPoint.longitude))
+                        Marker(
+                          point: dropoffPoint,
+                          width: 40,
+                          height: 40,
+                          child: const Icon(
+                            Icons.location_on,
+                            color: AppColors.secondary,
+                            size: 36,
+                          ),
                         ),
-                      ),
                       // Marker tài xế di chuyển thời gian thực (xoay theo heading)
                       if (driver != null)
                         Marker(

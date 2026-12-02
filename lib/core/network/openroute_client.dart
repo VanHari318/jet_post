@@ -25,7 +25,7 @@ class PlaceResult {
   final String displayName;
   final double latitude;
   final double longitude;
-  final String category; // 'school', 'hospital', 'mall', 'transit', 'airport', 'attraction', 'general'
+  final String category; // 'saved_home', 'saved_work', 'saved_other', 'school', 'hospital', 'mall', 'transit', 'airport', 'attraction', 'general'
 
   PlaceResult({
     required this.title,
@@ -34,6 +34,17 @@ class PlaceResult {
     required this.latitude,
     required this.longitude,
     this.category = 'general',
+  });
+}
+
+/// Kết quả kèm trạng thái kết nối của bộ máy tìm kiếm địa điểm
+class PlaceSearchOutcome {
+  final List<PlaceResult> results;
+  final bool hasNetworkError;
+
+  const PlaceSearchOutcome({
+    required this.results,
+    this.hasNetworkError = false,
   });
 }
 
@@ -183,15 +194,29 @@ class OpenRouteClient {
     return result;
   }
 
-  /// Tìm kiếm địa điểm theo tên đường / địa chỉ (Dual-Engine: Nominatim + Photon with Proximity Biasing)
+  /// Tìm kiếm địa điểm theo tên đường / địa chỉ (Dual-Engine: Photon + Nominatim chạy song song)
   static Future<List<PlaceResult>> searchPlaces(
+    String query, {
+    double? userLat,
+    double? userLng,
+  }) async {
+    final outcome = await searchPlacesWithStatus(
+      query,
+      userLat: userLat,
+      userLng: userLng,
+    );
+    return outcome.results;
+  }
+
+  /// Tìm kiếm địa điểm kèm cờ báo lỗi mạng khi cả 2 máy chủ bản đồ không phản hồi
+  static Future<PlaceSearchOutcome> searchPlacesWithStatus(
     String query, {
     double? userLat,
     double? userLng,
   }) async {
     final cleanQuery = query.trim();
     if (cleanQuery.isEmpty) {
-      return popularPlaces;
+      return PlaceSearchOutcome(results: popularPlaces);
     }
 
     // 1. Kiểm tra nếu người dùng nhập chuỗi tọa độ (VD: "20.9094, 105.8851" hoặc "Tọa độ: 20.9094, 105.8851")
@@ -202,16 +227,18 @@ class OpenRouteClient {
       final lat = double.tryParse(match.group(1)!);
       final lng = double.tryParse(match.group(2)!);
       if (lat != null && lng != null && lat >= -90 && lat <= 90) {
-        return [
-          PlaceResult(
-            title: 'Vị trí theo tọa độ',
-            subtitle: '$lat, $lng',
-            displayName: 'Tọa độ: $lat, $lng',
-            latitude: lat,
-            longitude: lng,
-            category: 'general',
-          ),
-        ];
+        return PlaceSearchOutcome(
+          results: [
+            PlaceResult(
+              title: 'Vị trí theo tọa độ',
+              subtitle: '$lat, $lng',
+              displayName: 'Tọa độ: $lat, $lng',
+              latitude: lat,
+              longitude: lng,
+              category: 'general',
+            ),
+          ],
+        );
       }
     }
 
@@ -228,9 +255,48 @@ class OpenRouteClient {
       }
     }
 
-    // 3. ĐỘNG CƠ 1: Photon OSM Geocoding (Elasticsearch mờ, hỗ trợ viết tắt, lỗi chính tả & định vị gần)
+    // 3. Chạy song song Photon + Nominatim để giảm một nửa thời gian chờ
+    final engineOutcomes = await Future.wait([
+      _searchPhoton(cleanQuery, userLat: userLat, userLng: userLng),
+      _searchNominatim(cleanQuery, userLat: userLat, userLng: userLng),
+    ]);
+
+    final photonOutcome = engineOutcomes[0];
+    final nominatimOutcome = engineOutcomes[1];
+
+    void appendUnique(List<PlaceResult> incoming) {
+      for (final item in incoming) {
+        final isDuplicate = results.any(
+          (r) =>
+              (r.latitude - item.latitude).abs() < 0.001 &&
+              (r.longitude - item.longitude).abs() < 0.001,
+        );
+        if (!isDuplicate) {
+          results.add(item);
+        }
+      }
+    }
+
+    appendUnique(photonOutcome.items);
+    appendUnique(nominatimOutcome.items);
+
+    final bothFailed = !photonOutcome.succeeded && !nominatimOutcome.succeeded;
+    return PlaceSearchOutcome(
+      results: results,
+      hasNetworkError: bothFailed,
+    );
+  }
+
+  /// ĐỘNG CƠ 1: Photon OSM Geocoding (Elasticsearch mờ, hỗ trợ viết tắt, lỗi chính tả & định vị gần)
+  static Future<({List<PlaceResult> items, bool succeeded})> _searchPhoton(
+    String cleanQuery, {
+    double? userLat,
+    double? userLng,
+  }) async {
+    final items = <PlaceResult>[];
     try {
-      String photonUrlStr = '$_photonUrl?q=${Uri.encodeComponent(cleanQuery)}&limit=6&lang=vi';
+      String photonUrlStr =
+          '$_photonUrl?q=${Uri.encodeComponent(cleanQuery)}&limit=6&lang=vi';
       if (userLat != null && userLng != null) {
         photonUrlStr += '&lat=$userLat&lon=$userLng';
       }
@@ -275,30 +341,31 @@ class OpenRouteClient {
                 subParts.isNotEmpty ? subParts.join(', ') : 'Việt Nam';
             final fullDisplay = '$name, $subtitle';
 
-            final isDuplicate = results.any(
-              (r) =>
-                  (r.latitude - lat).abs() < 0.001 &&
-                  (r.longitude - lon).abs() < 0.001,
-            );
-
-            if (!isDuplicate) {
-              results.add(PlaceResult(
-                title: name,
-                subtitle: subtitle,
-                displayName: fullDisplay,
-                latitude: lat,
-                longitude: lon,
-                category: _detectCategory(fullDisplay, properties),
-              ));
-            }
+            items.add(PlaceResult(
+              title: name,
+              subtitle: subtitle,
+              displayName: fullDisplay,
+              latitude: lat,
+              longitude: lon,
+              category: _detectCategory(fullDisplay, properties),
+            ));
           }
         }
+        return (items: items, succeeded: true);
       }
+      return (items: items, succeeded: false);
     } catch (_) {
-      // Bắt lỗi photon an toàn
+      return (items: items, succeeded: false);
     }
+  }
 
-    // 4. ĐỘNG CƠ 2: Nominatim OpenStreetMap (Kèm Proximity Biasing qua viewbox quanh vị trí hiện tại)
+  /// ĐỘNG CƠ 2: Nominatim OpenStreetMap (Kèm Proximity Biasing qua viewbox quanh vị trí hiện tại)
+  static Future<({List<PlaceResult> items, bool succeeded})> _searchNominatim(
+    String cleanQuery, {
+    double? userLat,
+    double? userLng,
+  }) async {
+    final items = <PlaceResult>[];
     try {
       String nominatimUrlStr =
           '$_nominatimUrl/search?format=json&q=${Uri.encodeComponent(cleanQuery)}&countrycodes=vn&addressdetails=1&limit=6&accept-language=vi';
@@ -351,29 +418,21 @@ class OpenRouteClient {
             subtitle = parts.skip(1).take(2).join(',').trim();
           }
 
-          final isDuplicate = results.any(
-            (r) =>
-                (r.latitude - lat).abs() < 0.001 &&
-                (r.longitude - lon).abs() < 0.001,
-          );
-
-          if (!isDuplicate) {
-            results.add(PlaceResult(
-              title: title,
-              subtitle: subtitle.isNotEmpty ? subtitle : fullDisplay,
-              displayName: fullDisplay,
-              latitude: lat,
-              longitude: lon,
-              category: _detectCategory(fullDisplay, address),
-            ));
-          }
+          items.add(PlaceResult(
+            title: title,
+            subtitle: subtitle.isNotEmpty ? subtitle : fullDisplay,
+            displayName: fullDisplay,
+            latitude: lat,
+            longitude: lon,
+            category: _detectCategory(fullDisplay, address),
+          ));
         }
+        return (items: items, succeeded: true);
       }
+      return (items: items, succeeded: false);
     } catch (_) {
-      // Bắt lỗi mạng hoặc timeout an toàn
+      return (items: items, succeeded: false);
     }
-
-    return results;
   }
 
   /// Nhận diện phân loại địa điểm để hiển thị Icon tương ứng như Google Maps

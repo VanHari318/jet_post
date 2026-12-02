@@ -58,13 +58,15 @@ class _RideBookingScreenState extends State<RideBookingScreen>
   double _baseEstimatedPrice = 0.0;
   double _promotionSavings = 0.0;
 
-  bool _isLoadingLocation = true;
   bool _isCalculatingRoute = false;
   bool _isSearchingPlace = false;
   bool _showSuggestions = false;
-  int _mapReloadToken = 0;
+  bool _searchNetworkError = false;
+  final int _mapReloadToken = 0;
   Timer? _searchDebounceTimer;
   List<PlaceResult> _placeSearchResults = [];
+  List<SavedAddressModel> _savedAddresses = [];
+  StreamSubscription<List<SavedAddressModel>>? _savedAddressesSub;
 
   // Trạng thái Radar quét tài xế (45 giây)
   bool _isRadarScanning = false;
@@ -86,7 +88,8 @@ class _RideBookingScreenState extends State<RideBookingScreen>
       if (_dropoffFocusNode.hasFocus) {
         if (_dropoffSearchController.text.trim().isEmpty) {
           setState(() {
-            _placeSearchResults = OpenRouteClient.popularPlaces;
+            _placeSearchResults = _defaultSuggestions();
+            _searchNetworkError = false;
             _showSuggestions = true;
           });
         } else {
@@ -98,9 +101,17 @@ class _RideBookingScreenState extends State<RideBookingScreen>
     _loadCurrentUserAndLocation();
   }
 
+  List<PlaceResult> _defaultSuggestions() {
+    return [
+      ..._savedAddresses.map((a) => a.toPlaceResult()),
+      ...OpenRouteClient.popularPlaces,
+    ];
+  }
+
   @override
   void dispose() {
     _searchDebounceTimer?.cancel();
+    _savedAddressesSub?.cancel();
     _dropoffFocusNode.dispose();
     _countdownTimer?.cancel();
     _rideSubscription?.cancel();
@@ -114,12 +125,23 @@ class _RideBookingScreenState extends State<RideBookingScreen>
     if (uid != null) {
       _currentUser = await UserService.instance.getUserProfile(uid);
       _checkExistingActiveRide(uid);
+      _savedAddressesSub =
+          CustomerService.instance.streamSavedAddresses(uid).listen((list) {
+        if (!mounted) return;
+        setState(() {
+          _savedAddresses = list;
+          if (_showSuggestions &&
+              _dropoffSearchController.text.trim().isEmpty) {
+            _placeSearchResults = _defaultSuggestions();
+          }
+        });
+      });
     }
 
     if (widget.initialPickup != null) {
       _pickupLatLng = widget.initialPickup!;
       _pickupAddress = widget.initialPickupAddress ?? 'Điểm đón đã chọn';
-      setState(() => _isLoadingLocation = false);
+      setState(() {});
     } else {
       await _getCurrentLocation();
     }
@@ -195,7 +217,6 @@ class _RideBookingScreenState extends State<RideBookingScreen>
       setState(() {
         _pickupLatLng = LatLng(pos.latitude, pos.longitude);
         _pickupAddress = 'Vị trí hiện tại của bạn';
-        _isLoadingLocation = false;
       });
 
       _mapController.move(_pickupLatLng, 15.5);
@@ -204,7 +225,6 @@ class _RideBookingScreenState extends State<RideBookingScreen>
       setState(() {
         _pickupAddress = 'Đại học Thủy Lợi, 175 Tây Sơn, Đống Đa';
         _pickupLatLng = const LatLng(21.0074, 105.8248);
-        _isLoadingLocation = false;
       });
     }
   }
@@ -283,7 +303,8 @@ class _RideBookingScreenState extends State<RideBookingScreen>
 
     if (trimmed.isEmpty) {
       setState(() {
-        _placeSearchResults = OpenRouteClient.popularPlaces;
+        _placeSearchResults = _defaultSuggestions();
+        _searchNetworkError = false;
         _showSuggestions = true;
         _isSearchingPlace = false;
       });
@@ -292,18 +313,36 @@ class _RideBookingScreenState extends State<RideBookingScreen>
 
     setState(() {
       _isSearchingPlace = true;
+      _searchNetworkError = false;
       _showSuggestions = true;
     });
 
     _searchDebounceTimer = Timer(const Duration(milliseconds: 400), () async {
-      final results = await OpenRouteClient.searchPlaces(
+      final outcome = await OpenRouteClient.searchPlacesWithStatus(
         trimmed,
         userLat: _pickupLatLng.latitude,
         userLng: _pickupLatLng.longitude,
       );
       if (!mounted) return;
+      final lowerQuery = trimmed.toLowerCase();
+      final matchedSaved = _savedAddresses
+          .where((a) =>
+              a.displayTitle.toLowerCase().contains(lowerQuery) ||
+              a.addressText.toLowerCase().contains(lowerQuery))
+          .map((a) => a.toPlaceResult())
+          .toList();
+      final combined = <PlaceResult>[...matchedSaved];
+      for (final item in outcome.results) {
+        final dup = combined.any(
+          (r) =>
+              (r.latitude - item.latitude).abs() < 0.001 &&
+              (r.longitude - item.longitude).abs() < 0.001,
+        );
+        if (!dup) combined.add(item);
+      }
       setState(() {
-        _placeSearchResults = results;
+        _placeSearchResults = combined;
+        _searchNetworkError = outcome.hasNetworkError;
         _isSearchingPlace = false;
       });
     });
@@ -413,6 +452,12 @@ class _RideBookingScreenState extends State<RideBookingScreen>
 
   IconData _getCategoryIcon(String category) {
     switch (category) {
+      case 'saved_home':
+        return Icons.home_rounded;
+      case 'saved_work':
+        return Icons.business_rounded;
+      case 'saved_other':
+        return Icons.bookmark_rounded;
       case 'school':
         return Icons.school_rounded;
       case 'hospital':
@@ -432,6 +477,10 @@ class _RideBookingScreenState extends State<RideBookingScreen>
 
   Color _getCategoryColor(String category) {
     switch (category) {
+      case 'saved_home':
+      case 'saved_work':
+      case 'saved_other':
+        return AppColors.primary;
       case 'school':
         return Colors.orange;
       case 'hospital':
@@ -643,12 +692,14 @@ class _RideBookingScreenState extends State<RideBookingScreen>
           children: [
             Icon(Icons.schedule, color: AppColors.warning, size: 24),
             SizedBox(width: 8),
-            Text('Chưa Có Tài Xế Nhận',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            Expanded(
+              child: Text('Chưa Có Tài Xế Nhận',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            ),
           ],
         ),
         content: const Text(
-          'Hiện tại các tài xế quanh khu vực đều đang bận hoặc cách xa bạn.\nBạn có muốn tiếp tục tìm kiếm lại không?',
+          'Hiện tại các tài xế quanh khu vực có thể đang bận. Bạn có thể tiếp tục tìm lại, về trang chủ để hệ thống tự báo khi có xe, hoặc hủy yêu cầu.',
           style: TextStyle(fontSize: 14, height: 1.4),
         ),
         actions: [
@@ -657,13 +708,17 @@ class _RideBookingScreenState extends State<RideBookingScreen>
             child: const Text('Hủy yêu cầu',
                 style: TextStyle(color: AppColors.error)),
           ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, 'background'),
+            child: const Text('Về Trang Chủ'),
+          ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, 'retry'),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primary,
               foregroundColor: Colors.white,
             ),
-            child: const Text('Tìm kiếm lại (45s)'),
+            child: const Text('Tìm tiếp (45s)'),
           ),
         ],
       ),
@@ -672,9 +727,20 @@ class _RideBookingScreenState extends State<RideBookingScreen>
     if (result == 'retry') {
       setState(() => _countdownSeconds = 45);
       _startRadarCountdown();
+    } else if (result == 'background') {
+      _leaveRadarKeepingRide();
     } else {
       await _cancelActiveRide('Hết thời gian quét 45s không có tài xế', 'system');
     }
+  }
+
+  /// Thoát màn hình chờ Radar về Trang Chủ nhưng vẫn giữ cuốc xe trong hàng chờ
+  void _leaveRadarKeepingRide() {
+    _countdownTimer?.cancel();
+    _rideSubscription?.cancel();
+    if (!mounted) return;
+    setState(() => _isRadarScanning = false);
+    Navigator.pop(context);
   }
 
   Future<void> _cancelActiveRide(String reason, String cancelledBy) async {
@@ -1081,11 +1147,20 @@ class _RideBookingScreenState extends State<RideBookingScreen>
                                   horizontal: 16, vertical: 16),
                               child: Column(
                                 children: [
-                                  const Icon(Icons.location_off_outlined,
-                                      color: Colors.grey, size: 28),
+                                  Icon(
+                                    _searchNetworkError
+                                        ? Icons.wifi_off_rounded
+                                        : Icons.location_off_outlined,
+                                    color: _searchNetworkError
+                                        ? AppColors.warning
+                                        : Colors.grey,
+                                    size: 28,
+                                  ),
                                   const SizedBox(height: 6),
                                   Text(
-                                    'Không tìm thấy "${_dropoffSearchController.text.trim()}"',
+                                    _searchNetworkError
+                                        ? 'Không kết nối được máy chủ bản đồ'
+                                        : 'Không tìm thấy "${_dropoffSearchController.text.trim()}"',
                                     style: const TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.bold,
@@ -1094,7 +1169,9 @@ class _RideBookingScreenState extends State<RideBookingScreen>
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    'Mẹo: Bạn có thể chạm tay trực tiếp vào bất kỳ vị trí nào trên bản đồ để ghim điểm đến!',
+                                    _searchNetworkError
+                                        ? 'Kiểm tra kết nối mạng hoặc chạm tay trực tiếp lên bản đồ để ghim điểm đến!'
+                                        : 'Mẹo: Bạn có thể chạm tay trực tiếp vào bất kỳ vị trí nào trên bản đồ để ghim điểm đến!',
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       color: isDark
@@ -1113,7 +1190,7 @@ class _RideBookingScreenState extends State<RideBookingScreen>
                               shrinkWrap: true,
                               padding: EdgeInsets.zero,
                               itemCount: _placeSearchResults.length,
-                              separatorBuilder: (_, __) =>
+                              separatorBuilder: (_, _) =>
                                   const Divider(height: 1, indent: 56),
                               itemBuilder: (context, i) {
                                 final p = _placeSearchResults[i];
@@ -1268,20 +1345,46 @@ class _RideBookingScreenState extends State<RideBookingScreen>
                         ),
                       ),
                       const SizedBox(height: 32),
-                      // Nút Hủy cuốc trong lúc chờ
-                      OutlinedButton.icon(
-                        onPressed: _showCancelConfirmation,
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.white,
-                          side: const BorderSide(color: Colors.white70),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 24, vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(20),
-                          ),
+                      // Nút Về Trang Chủ (giữ đơn) & Nút Hủy Tìm Xe
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            ElevatedButton.icon(
+                              onPressed: _leaveRadarKeepingRide,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.white,
+                                foregroundColor: AppColors.primary,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 20, vertical: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                              ),
+                              icon: const Icon(Icons.home_rounded, size: 18),
+                              label: const Text(
+                                'Về Trang Chủ',
+                                style: TextStyle(fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            OutlinedButton.icon(
+                              onPressed: _showCancelConfirmation,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                side: const BorderSide(color: Colors.white70),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 20, vertical: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                              ),
+                              icon: const Icon(Icons.close, size: 18),
+                              label: const Text('Hủy Tìm Xe'),
+                            ),
+                          ],
                         ),
-                        icon: const Icon(Icons.close, size: 18),
-                        label: const Text('Hủy Tìm Xe'),
                       ),
                     ],
                   ),

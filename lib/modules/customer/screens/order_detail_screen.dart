@@ -3,9 +3,9 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_enums.dart';
+import '../../../core/network/openroute_client.dart';
 import '../../../core/services/cloudinary_service.dart';
 import '../../../core/utils/currency_formatter.dart';
-import '../../../core/utils/date_formatter.dart';
 import '../../../models/delivery_model.dart';
 import '../../../models/ride_model.dart';
 import '../widgets/trip_rating_dialog.dart';
@@ -34,6 +34,58 @@ class OrderDetailScreen extends StatefulWidget {
 
 class _OrderDetailScreenState extends State<OrderDetailScreen> {
   final MapController _mapController = MapController();
+  List<LatLng> _routePoints = [];
+  bool _mapReady = false;
+
+  bool _isValidCoord(double lat, double lng) =>
+      lat.abs() > 0.5 && lng.abs() > 0.5;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRoutePreview();
+  }
+
+  Future<void> _loadRoutePreview() async {
+    if (!_isValidCoord(pickupLat, pickupLng) ||
+        !_isValidCoord(dropoffLat, dropoffLng)) {
+      return;
+    }
+    final pickup = LatLng(pickupLat, pickupLng);
+    final dropoff = LatLng(dropoffLat, dropoffLng);
+    try {
+      final route = await OpenRouteClient.getDirections(pickup, dropoff);
+      if (!mounted) return;
+      setState(() {
+        _routePoints = route.polylinePoints.isNotEmpty
+            ? route.polylinePoints
+            : [pickup, dropoff];
+      });
+      _fitPreviewBounds();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _routePoints = [pickup, dropoff]);
+      _fitPreviewBounds();
+    }
+  }
+
+  void _fitPreviewBounds() {
+    if (!_mapReady) return;
+    final points = <LatLng>[
+      if (_isValidCoord(pickupLat, pickupLng)) LatLng(pickupLat, pickupLng),
+      if (_isValidCoord(dropoffLat, dropoffLng)) LatLng(dropoffLat, dropoffLng),
+    ];
+    if (points.length >= 2) {
+      _mapController.fitCamera(
+        CameraFit.bounds(
+          bounds: LatLngBounds.fromPoints(points),
+          padding: const EdgeInsets.all(28),
+        ),
+      );
+    } else if (points.length == 1) {
+      _mapController.move(points.first, 14.5);
+    }
+  }
 
   String get tripId => widget.isDelivery ? widget.delivery!.id : widget.ride!.id;
   String get pickupAddress =>
@@ -178,8 +230,14 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                 child: FlutterMap(
                   mapController: _mapController,
                   options: MapOptions(
-                    initialCenter: pickupPoint,
+                    initialCenter: _isValidCoord(pickupLat, pickupLng)
+                        ? pickupPoint
+                        : const LatLng(21.0285, 105.8542),
                     initialZoom: 13.0,
+                    onMapReady: () {
+                      _mapReady = true;
+                      _fitPreviewBounds();
+                    },
                   ),
                   children: [
                     TileLayer(
@@ -188,22 +246,34 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                       userAgentPackageName: 'com.example.jet_post',
                       maxZoom: 18,
                     ),
+                    if (_routePoints.length >= 2)
+                      PolylineLayer(
+                        polylines: [
+                          Polyline(
+                            points: _routePoints,
+                            strokeWidth: 4.0,
+                            color: AppColors.routePolyline,
+                          ),
+                        ],
+                      ),
                     MarkerLayer(
                       markers: [
-                        Marker(
-                          point: pickupPoint,
-                          width: 36,
-                          height: 36,
-                          child: const Icon(Icons.person_pin_circle,
-                              color: AppColors.primary, size: 32),
-                        ),
-                        Marker(
-                          point: dropoffPoint,
-                          width: 36,
-                          height: 36,
-                          child: const Icon(Icons.location_on,
-                              color: AppColors.secondary, size: 32),
-                        ),
+                        if (_isValidCoord(pickupLat, pickupLng))
+                          Marker(
+                            point: pickupPoint,
+                            width: 36,
+                            height: 36,
+                            child: const Icon(Icons.person_pin_circle,
+                                color: AppColors.primary, size: 32),
+                          ),
+                        if (_isValidCoord(dropoffLat, dropoffLng))
+                          Marker(
+                            point: dropoffPoint,
+                            width: 36,
+                            height: 36,
+                            child: const Icon(Icons.location_on,
+                                color: AppColors.secondary, size: 32),
+                          ),
                       ],
                     ),
                   ],

@@ -91,8 +91,11 @@ class _DeliveryBookingScreenState extends State<DeliveryBookingScreen> {
 
   bool _isSearchingPlace = false;
   bool _showSuggestions = false;
+  bool _searchNetworkError = false;
   Timer? _searchDebounceTimer;
   List<PlaceResult> _placeSearchResults = [];
+  List<SavedAddressModel> _savedAddresses = [];
+  StreamSubscription<List<SavedAddressModel>>? _savedAddressesSub;
 
   @override
   void initState() {
@@ -101,7 +104,8 @@ class _DeliveryBookingScreenState extends State<DeliveryBookingScreen> {
       if (_dropoffFocusNode.hasFocus) {
         if (_dropoffSearchController.text.trim().isEmpty) {
           setState(() {
-            _placeSearchResults = OpenRouteClient.popularPlaces;
+            _placeSearchResults = _defaultSuggestions();
+            _searchNetworkError = false;
             _showSuggestions = true;
           });
         } else {
@@ -113,9 +117,17 @@ class _DeliveryBookingScreenState extends State<DeliveryBookingScreen> {
     _loadUserAndLocation();
   }
 
+  List<PlaceResult> _defaultSuggestions() {
+    return [
+      ..._savedAddresses.map((a) => a.toPlaceResult()),
+      ...OpenRouteClient.popularPlaces,
+    ];
+  }
+
   @override
   void dispose() {
     _searchDebounceTimer?.cancel();
+    _savedAddressesSub?.cancel();
     _dropoffFocusNode.dispose();
     _receiverNameController.dispose();
     _receiverPhoneController.dispose();
@@ -131,6 +143,17 @@ class _DeliveryBookingScreenState extends State<DeliveryBookingScreen> {
     final uid = FirebaseService.currentUserId;
     if (uid != null) {
       _currentUser = await UserService.instance.getUserProfile(uid);
+      _savedAddressesSub =
+          CustomerService.instance.streamSavedAddresses(uid).listen((list) {
+        if (!mounted) return;
+        setState(() {
+          _savedAddresses = list;
+          if (_showSuggestions &&
+              _dropoffSearchController.text.trim().isEmpty) {
+            _placeSearchResults = _defaultSuggestions();
+          }
+        });
+      });
       setState(() {});
     }
 
@@ -217,7 +240,8 @@ class _DeliveryBookingScreenState extends State<DeliveryBookingScreen> {
 
     if (trimmed.isEmpty) {
       setState(() {
-        _placeSearchResults = OpenRouteClient.popularPlaces;
+        _placeSearchResults = _defaultSuggestions();
+        _searchNetworkError = false;
         _showSuggestions = true;
         _isSearchingPlace = false;
       });
@@ -226,18 +250,36 @@ class _DeliveryBookingScreenState extends State<DeliveryBookingScreen> {
 
     setState(() {
       _isSearchingPlace = true;
+      _searchNetworkError = false;
       _showSuggestions = true;
     });
 
     _searchDebounceTimer = Timer(const Duration(milliseconds: 400), () async {
-      final results = await OpenRouteClient.searchPlaces(
+      final outcome = await OpenRouteClient.searchPlacesWithStatus(
         trimmed,
         userLat: _pickupLatLng.latitude,
         userLng: _pickupLatLng.longitude,
       );
       if (!mounted) return;
+      final lowerQuery = trimmed.toLowerCase();
+      final matchedSaved = _savedAddresses
+          .where((a) =>
+              a.displayTitle.toLowerCase().contains(lowerQuery) ||
+              a.addressText.toLowerCase().contains(lowerQuery))
+          .map((a) => a.toPlaceResult())
+          .toList();
+      final combined = <PlaceResult>[...matchedSaved];
+      for (final item in outcome.results) {
+        final dup = combined.any(
+          (r) =>
+              (r.latitude - item.latitude).abs() < 0.001 &&
+              (r.longitude - item.longitude).abs() < 0.001,
+        );
+        if (!dup) combined.add(item);
+      }
       setState(() {
-        _placeSearchResults = results;
+        _placeSearchResults = combined;
+        _searchNetworkError = outcome.hasNetworkError;
         _isSearchingPlace = false;
       });
     });
@@ -303,6 +345,12 @@ class _DeliveryBookingScreenState extends State<DeliveryBookingScreen> {
 
   IconData _getCategoryIcon(String category) {
     switch (category) {
+      case 'saved_home':
+        return Icons.home_rounded;
+      case 'saved_work':
+        return Icons.business_rounded;
+      case 'saved_other':
+        return Icons.bookmark_rounded;
       case 'school':
         return Icons.school_rounded;
       case 'hospital':
@@ -322,6 +370,10 @@ class _DeliveryBookingScreenState extends State<DeliveryBookingScreen> {
 
   Color _getCategoryColor(String category) {
     switch (category) {
+      case 'saved_home':
+      case 'saved_work':
+      case 'saved_other':
+        return AppColors.primary;
       case 'school':
         return Colors.orange;
       case 'hospital':
@@ -891,20 +943,30 @@ class _DeliveryBookingScreenState extends State<DeliveryBookingScreen> {
                                       child: Column(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          Icon(Icons.search_off_rounded,
-                                              size: 32,
-                                              color: Colors.grey.withAlpha(160)),
+                                          Icon(
+                                            _searchNetworkError
+                                                ? Icons.wifi_off_rounded
+                                                : Icons.search_off_rounded,
+                                            size: 32,
+                                            color: _searchNetworkError
+                                                ? AppColors.warning
+                                                : Colors.grey.withAlpha(160),
+                                          ),
                                           const SizedBox(height: 8),
-                                          const Text(
-                                            'Không tìm thấy địa điểm phù hợp',
-                                            style: TextStyle(
+                                          Text(
+                                            _searchNetworkError
+                                                ? 'Không kết nối được máy chủ bản đồ'
+                                                : 'Không tìm thấy địa điểm phù hợp',
+                                            style: const TextStyle(
                                                 fontSize: 13,
                                                 fontWeight: FontWeight.w600),
                                           ),
                                           const SizedBox(height: 4),
-                                          const Text(
-                                            'Thử gõ tên đường, số nhà hoặc địa danh lớn hơn',
-                                            style: TextStyle(
+                                          Text(
+                                            _searchNetworkError
+                                                ? 'Vui lòng kiểm tra kết nối mạng hoặc chọn từ Địa chỉ đã lưu'
+                                                : 'Thử gõ tên đường, số nhà hoặc địa danh lớn hơn',
+                                            style: const TextStyle(
                                                 fontSize: 11, color: Colors.grey),
                                             textAlign: TextAlign.center,
                                           ),
