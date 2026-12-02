@@ -1224,7 +1224,12 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           pickup: ride?.pickupAddress ?? delivery!.pickupAddress,
           dropoff: ride?.dropoffAddress ?? delivery!.dropoffAddress,
           distanceKm: ride?.distanceKm ?? delivery!.distanceKm,
-          price: ride?.price ?? delivery!.price,
+          price:
+              ride?.originalPrice ??
+              delivery?.originalPrice ??
+              ride?.price ??
+              delivery!.price,
+          driverBonus: ride?.driverBonus ?? delivery!.driverBonus,
           isActive: true,
           onAccept: () => _navigateToTrip(
             _activeTripId!,
@@ -1327,6 +1332,7 @@ class _OrderCard extends StatelessWidget {
   final String dropoff;
   final double distanceKm;
   final double price;
+  final double driverBonus;
   final double? codAmount;
   final bool isAccepting;
   final bool isActive;
@@ -1340,6 +1346,7 @@ class _OrderCard extends StatelessWidget {
     required this.dropoff,
     required this.distanceKm,
     required this.price,
+    this.driverBonus = 0,
     this.codAmount,
     this.isAccepting = false,
     this.isActive = false,
@@ -1442,26 +1449,43 @@ class _OrderCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          Row(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Text(
-                  CurrencyFormatter.format(price),
-                  style: const TextStyle(
-                    color: AppColors.success,
-                    fontWeight: FontWeight.w700,
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      CurrencyFormatter.format(price + driverBonus),
+                      style: const TextStyle(
+                        color: AppColors.success,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
-                ),
+                  if (codAmount != null && codAmount! > 0)
+                    Text(
+                      'COD ${CurrencyFormatter.format(codAmount!)}',
+                      style: const TextStyle(
+                        color: AppColors.warning,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                ],
               ),
-              if (codAmount != null && codAmount! > 0)
+              if (driverBonus > 0) ...[
+                const SizedBox(height: 3),
                 Text(
-                  'COD ${CurrencyFormatter.format(codAmount!)}',
+                  'Cước ${CurrencyFormatter.format(price)} + ưu đãi '
+                  '${CurrencyFormatter.format(driverBonus)}',
                   style: const TextStyle(
-                    color: AppColors.warning,
+                    color: AppColors.textSecondaryLight,
                     fontSize: 11,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
+              ],
             ],
           ),
           const SizedBox(height: 8),

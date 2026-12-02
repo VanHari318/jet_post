@@ -30,6 +30,8 @@ class OrderInfoCard extends StatelessWidget {
 
   /// Giá cước (VNĐ)
   final double price;
+  final double driverBonus;
+  final String? driverPromotionName;
 
   const OrderInfoCard({
     super.key,
@@ -43,6 +45,8 @@ class OrderInfoCard extends StatelessWidget {
     required this.dropoffLng,
     required this.distanceKm,
     required this.price,
+    this.driverBonus = 0,
+    this.driverPromotionName,
   });
 
   /// Mở Google Maps chỉ đường đến tọa độ, hoặc tìm địa chỉ nếu thiếu tọa độ.
@@ -96,6 +100,9 @@ class OrderInfoCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final promotionLabel = driverPromotionName?.trim().isNotEmpty == true
+        ? driverPromotionName!.trim()
+        : 'Ưu đãi tài xế';
 
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -127,7 +134,8 @@ class OrderInfoCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Text(
-                    '${_formatPrice(price)}đ',
+                    '${driverBonus > 0 ? 'Tổng ' : ''}'
+                    '${_formatPrice(price + driverBonus)}đ',
                     style: const TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 14,
@@ -137,6 +145,42 @@ class OrderInfoCard extends StatelessWidget {
                 ),
               ],
             ),
+
+            if (driverBonus > 0) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.success.withAlpha(18),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Cước tài xế: ${_formatPrice(price)}đ',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '$promotionLabel: +${_formatPrice(driverBonus)}đ',
+                      style: const TextStyle(
+                        color: AppColors.success,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
 
             const SizedBox(height: 14),
             const Divider(height: 1),

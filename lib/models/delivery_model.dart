@@ -31,6 +31,14 @@ class DeliveryModel {
   final bool isExpress; // Giao hỏa tốc
   final String payer; // Người thanh toán: SENDER | RECEIVER
   final double price; // Cước tiền mặt cố định (VNĐ)
+  final double? originalPrice;
+  final double discountAmount;
+  final String? appliedPromotionId;
+  final String? appliedPromotionName;
+  final String? promoCode;
+  final double driverBonus;
+  final String? driverPromotionId;
+  final String? driverPromotionName;
   final double codAmount; // Tiền thu hộ COD (VNĐ)
   final String paymentMethod; // Phương thức thanh toán (mặc định: CASH)
   final String? routePolyline; // Tọa độ tuyến đường chỉ dẫn
@@ -75,6 +83,14 @@ class DeliveryModel {
     this.isExpress = false,
     this.payer = 'SENDER',
     required this.price,
+    this.originalPrice,
+    this.discountAmount = 0,
+    this.appliedPromotionId,
+    this.appliedPromotionName,
+    this.promoCode,
+    this.driverBonus = 0,
+    this.driverPromotionId,
+    this.driverPromotionName,
     this.codAmount = 0,
     this.paymentMethod = 'CASH',
     this.routePolyline,
@@ -120,6 +136,14 @@ class DeliveryModel {
       isExpress: data['isExpress'] as bool? ?? false,
       payer: data['payer'] as String? ?? 'SENDER',
       price: (data['price'] as num?)?.toDouble() ?? 0.0,
+      originalPrice: (data['originalPrice'] as num?)?.toDouble(),
+      discountAmount: (data['discountAmount'] as num?)?.toDouble() ?? 0,
+      appliedPromotionId: data['appliedPromotionId'] as String?,
+      appliedPromotionName: data['appliedPromotionName'] as String?,
+      promoCode: data['promoCode'] as String?,
+      driverBonus: (data['driverBonus'] as num?)?.toDouble() ?? 0,
+      driverPromotionId: data['driverPromotionId'] as String?,
+      driverPromotionName: data['driverPromotionName'] as String?,
       codAmount: (data['codAmount'] as num?)?.toDouble() ?? 0.0,
       paymentMethod: data['paymentMethod'] as String? ?? 'CASH',
       routePolyline: data['routePolyline'] as String?,
@@ -164,6 +188,14 @@ class DeliveryModel {
       'isExpress': isExpress,
       'payer': payer,
       'price': price,
+      'originalPrice': originalPrice ?? price,
+      'discountAmount': discountAmount,
+      'appliedPromotionId': appliedPromotionId,
+      'appliedPromotionName': appliedPromotionName,
+      'promoCode': promoCode,
+      'driverBonus': driverBonus,
+      'driverPromotionId': driverPromotionId,
+      'driverPromotionName': driverPromotionName,
       'codAmount': codAmount,
       'paymentMethod': paymentMethod,
       'routePolyline': routePolyline,
@@ -196,6 +228,9 @@ class DeliveryModel {
     String? reviewComment,
     DateTime? acceptedAt,
     DateTime? deliveredAt,
+    double? driverBonus,
+    String? driverPromotionId,
+    String? driverPromotionName,
   }) {
     return DeliveryModel(
       id: id,
@@ -225,6 +260,14 @@ class DeliveryModel {
       isExpress: isExpress,
       payer: payer,
       price: price,
+      originalPrice: originalPrice,
+      discountAmount: discountAmount,
+      appliedPromotionId: appliedPromotionId,
+      appliedPromotionName: appliedPromotionName,
+      promoCode: promoCode,
+      driverBonus: driverBonus ?? this.driverBonus,
+      driverPromotionId: driverPromotionId ?? this.driverPromotionId,
+      driverPromotionName: driverPromotionName ?? this.driverPromotionName,
       codAmount: codAmount,
       paymentMethod: paymentMethod,
       routePolyline: routePolyline,

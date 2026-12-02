@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../models/system_notification_model.dart';
 import '../controllers/admin_controller.dart';
@@ -19,10 +20,17 @@ class _AdminBroadcastScreenState extends State<AdminBroadcastScreen>
   final _controller = AdminController();
   final _titleCtrl = TextEditingController();
   final _bodyCtrl = TextEditingController();
+  final _promotionNameCtrl = TextEditingController();
+  final _discountValueCtrl = TextEditingController();
+  final _promoCodeCtrl = TextEditingController();
   final _formKey = GlobalKey<FormState>();
 
   String _targetGroup = 'ALL';
   String _priority = 'NORMAL';
+  String _discountType = 'PERCENT';
+  DateTime _promotionStartsAt = DateTime.now();
+  DateTime? _promotionExpiresAt;
+  bool _isPromotion = false;
   bool _isBroadcasting = false;
   late TabController _tabCtrl;
 
@@ -37,6 +45,9 @@ class _AdminBroadcastScreenState extends State<AdminBroadcastScreen>
     _tabCtrl.dispose();
     _titleCtrl.dispose();
     _bodyCtrl.dispose();
+    _promotionNameCtrl.dispose();
+    _discountValueCtrl.dispose();
+    _promoCodeCtrl.dispose();
     super.dispose();
   }
 
@@ -56,15 +67,64 @@ class _AdminBroadcastScreenState extends State<AdminBroadcastScreen>
 
   Future<void> _broadcast() async {
     if (!_formKey.currentState!.validate()) return;
+    final discountValue = _isPromotion
+        ? double.parse(_discountValueCtrl.text.trim())
+        : null;
+    if (_isPromotion &&
+        _promotionExpiresAt != null &&
+        !_promotionExpiresAt!.isAfter(_promotionStartsAt)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Ngày kết thúc phải sau ngày bắt đầu ưu đãi.'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
+
+    final promotionName = _promotionNameCtrl.text.trim();
+    final benefit = _isPromotion
+        ? _discountType == 'PERCENT'
+              ? '${discountValue!.toStringAsFixed(discountValue.truncateToDouble() == discountValue ? 0 : 2)}%'
+              : '${discountValue!.toStringAsFixed(0)} đ'
+        : '';
+    final title = _isPromotion
+        ? 'Ưu đãi $benefit: $promotionName'
+        : _titleCtrl.text.trim();
+    final benefitDescription = switch (_targetGroup) {
+      'DRIVERS' => 'thưởng thêm theo giá cuốc/đơn',
+      'CUSTOMERS' => 'giảm trực tiếp vào cước',
+      _ => 'khách hàng được giảm cước, tài xế được thưởng thêm',
+    };
+    final body = _isPromotion
+        ? [
+            _bodyCtrl.text.trim(),
+            'Mức ưu đãi: $benefit $benefitDescription.',
+            if (_promoCodeCtrl.text.trim().isNotEmpty)
+              'Mã ưu đãi: ${_promoCodeCtrl.text.trim()}',
+            'Bắt đầu: ${DateFormat('dd/MM/yyyy').format(_promotionStartsAt)}',
+            if (_promotionExpiresAt != null)
+              'Kết thúc: ${DateFormat('dd/MM/yyyy').format(_promotionExpiresAt!)}',
+          ].where((line) => line.isNotEmpty).join('\n\n')
+        : _bodyCtrl.text.trim();
     setState(() => _isBroadcasting = true);
 
     try {
       await _controller.broadcastNotification(
-        title: _titleCtrl.text.trim(),
-        body: _bodyCtrl.text.trim(),
+        title: title,
+        body: body,
         targetGroup: _targetGroup,
-        priority: _priority,
+        priority: _isPromotion ? 'NORMAL' : _priority,
         adminId: widget.adminId,
+        isPromotion: _isPromotion,
+        promotionName: _isPromotion ? promotionName : null,
+        discountType: _isPromotion ? _discountType : null,
+        discountValue: discountValue,
+        promoCode: _isPromotion && _promoCodeCtrl.text.trim().isNotEmpty
+            ? _promoCodeCtrl.text.trim()
+            : null,
+        startsAt: _isPromotion ? _promotionStartsAt : null,
+        expiresAt: _isPromotion ? _promotionExpiresAt : null,
       );
 
       if (!mounted) return;
@@ -79,9 +139,16 @@ class _AdminBroadcastScreenState extends State<AdminBroadcastScreen>
       // Reset form
       _titleCtrl.clear();
       _bodyCtrl.clear();
+      _promotionNameCtrl.clear();
+      _discountValueCtrl.clear();
+      _promoCodeCtrl.clear();
       setState(() {
         _targetGroup = 'ALL';
         _priority = 'NORMAL';
+        _discountType = 'PERCENT';
+        _promotionStartsAt = DateTime.now();
+        _promotionExpiresAt = null;
+        _isPromotion = false;
         _isBroadcasting = false;
       });
 
@@ -97,6 +164,37 @@ class _AdminBroadcastScreenState extends State<AdminBroadcastScreen>
         ),
       );
     }
+  }
+
+  Future<void> _selectPromotionDate({required bool isExpiration}) async {
+    final initialDate = isExpiration
+        ? _promotionExpiresAt ?? _promotionStartsAt
+        : _promotionStartsAt;
+    final selectedDate = await showDatePicker(
+      context: context,
+      initialDate: initialDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+    );
+    if (selectedDate == null || !mounted) return;
+    setState(() {
+      if (isExpiration) {
+        _promotionExpiresAt = DateTime(
+          selectedDate.year,
+          selectedDate.month,
+          selectedDate.day,
+          23,
+          59,
+          59,
+        );
+      } else {
+        _promotionStartsAt = DateTime(
+          selectedDate.year,
+          selectedDate.month,
+          selectedDate.day,
+        );
+      }
+    });
   }
 
   @override
@@ -151,73 +249,215 @@ class _AdminBroadcastScreenState extends State<AdminBroadcastScreen>
                     ),
                   ),
                   const SizedBox(height: 14),
-
-                  // Mẫu thông báo nhanh theo KeHoach.md Task 4.8
-                  const Text(
-                    'Mẫu thông báo nhanh (1 chạm)',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textSecondaryLight,
-                    ),
+                  Wrap(
+                    spacing: 10,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Thông báo thường'),
+                        selected: !_isPromotion,
+                        onSelected: (_) => setState(() => _isPromotion = false),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Tạo ưu đãi'),
+                        selected: _isPromotion,
+                        onSelected: (_) => setState(() => _isPromotion = true),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 8),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
+                  const SizedBox(height: 14),
+
+                  if (!_isPromotion) ...[
+                    const Text(
+                      'Mẫu thông báo nhanh (1 chạm)',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textSecondaryLight,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          ActionChip(
+                            avatar: const Icon(Icons.thunderstorm_outlined,
+                                size: 16, color: AppColors.warning),
+                            label: const Text('Cảnh báo mưa ngập',
+                                style: TextStyle(fontSize: 12)),
+                            onPressed: () => _applyTemplate(
+                              title: 'Cảnh báo mưa to ngập lụt khu vực Đống Đa',
+                              body:
+                                  'Đề nghị đối tác tài xế lái xe an toàn, bật đèn cảnh báo và bọc nilon bảo quản bưu kiện cẩn thận.',
+                              targetGroup: 'DRIVERS',
+                              priority: 'URGENT',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+
+                  if (_isPromotion) ...[
+                    const Text(
+                      'Tên ưu đãi',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: _promotionNameCtrl,
+                      decoration: InputDecoration(
+                        hintText: 'VD: Ưu đãi chào hè',
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12)),
+                        prefixIcon: const Icon(Icons.local_offer_outlined),
+                      ),
+                      maxLength: 80,
+                      validator: (v) => (v == null || v.trim().isEmpty)
+                          ? 'Vui lòng nhập tên ưu đãi'
+                          : null,
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Mức ưu đãi',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
                       children: [
-                        ActionChip(
-                          avatar: const Icon(Icons.thunderstorm_outlined,
-                              size: 16, color: AppColors.warning),
-                          label: const Text('Cảnh báo mưa ngập',
-                              style: TextStyle(fontSize: 12)),
-                          onPressed: () => _applyTemplate(
-                            title: 'Cảnh báo mưa to ngập lụt khu vực Đống Đa',
-                            body:
-                                'Đề nghị đối tác tài xế lái xe an toàn, bật đèn cảnh báo và bọc nilon bảo quản bưu kiện cẩn thận.',
-                            targetGroup: 'DRIVERS',
-                            priority: 'URGENT',
+                        Expanded(
+                          flex: 2,
+                          child: DropdownButtonFormField<String>(
+                            initialValue: _discountType,
+                            decoration: InputDecoration(
+                              border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12)),
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                value: 'PERCENT',
+                                child: Text('Phần trăm (%)'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'VND',
+                                child: Text('Số tiền (đ)'),
+                              ),
+                            ],
+                            onChanged: (value) {
+                              if (value != null) {
+                                setState(() => _discountType = value);
+                              }
+                            },
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        ActionChip(
-                          avatar: const Icon(Icons.local_offer_outlined,
-                              size: 16, color: AppColors.primary),
-                          label: const Text('Ưu đãi cước phí',
-                              style: TextStyle(fontSize: 12)),
-                          onPressed: () => _applyTemplate(
-                            title: 'Ưu đãi 20% cước Giao hàng Nhanh JetPost',
-                            body:
-                                'Đặt xe ôm và gửi hàng siêu tốc trên JetPost ngay hôm nay để nhận ưu đãi giảm giá trực tiếp!',
-                            targetGroup: 'CUSTOMERS',
-                            priority: 'NORMAL',
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextFormField(
+                            controller: _discountValueCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            decoration: InputDecoration(
+                              hintText: '20',
+                              suffixText: _discountType == 'PERCENT'
+                                  ? '%'
+                                  : 'đ',
+                              border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12)),
+                            ),
+                            validator: (value) {
+                              final amount = double.tryParse(value?.trim() ?? '');
+                              if (amount == null ||
+                                  !amount.isFinite ||
+                                  amount <= 0) {
+                                return 'Nhập giá trị > 0';
+                              }
+                              if (_discountType == 'PERCENT' && amount > 100) {
+                                return 'Tối đa 100%';
+                              }
+                              if (_discountType == 'VND' &&
+                                  amount != amount.roundToDouble()) {
+                                return 'Số tiền phải là số nguyên';
+                              }
+                              return null;
+                            },
                           ),
                         ),
                       ],
                     ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Tiêu đề
-                  const Text(
-                    'Tiêu đề thông báo',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  TextFormField(
-                    controller: _titleCtrl,
-                    decoration: InputDecoration(
-                      hintText: 'VD: Cảnh báo mưa to ngập lụt...',
-                      border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                      prefixIcon: const Icon(Icons.title),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _promoCodeCtrl,
+                      decoration: InputDecoration(
+                        labelText: 'Mã ưu đãi (không bắt buộc)',
+                        hintText: 'VD: 2011sale',
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12)),
+                        prefixIcon: const Icon(Icons.confirmation_number),
+                      ),
                     ),
-                    maxLength: 80,
-                    validator: (v) => (v == null || v.isEmpty)
-                        ? 'Vui lòng nhập tiêu đề'
-                        : null,
-                  ),
-                  const SizedBox(height: 12),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Bắt đầu: ${DateFormat('dd/MM/yyyy').format(_promotionStartsAt)}',
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () =>
+                              _selectPromotionDate(isExpiration: false),
+                          child: const Text('Chọn ngày'),
+                        ),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _promotionExpiresAt == null
+                                ? 'Kết thúc: Không giới hạn'
+                                : 'Kết thúc: ${DateFormat('dd/MM/yyyy').format(_promotionExpiresAt!)}',
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () =>
+                              _selectPromotionDate(isExpiration: true),
+                          child: Text(_promotionExpiresAt == null
+                              ? 'Thêm ngày'
+                              : 'Đổi ngày'),
+                        ),
+                        if (_promotionExpiresAt != null)
+                          IconButton(
+                            tooltip: 'Bỏ ngày kết thúc',
+                            onPressed: () =>
+                                setState(() => _promotionExpiresAt = null),
+                            icon: const Icon(Icons.close),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                  ] else ...[
+                    const Text(
+                      'Tiêu đề thông báo',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: _titleCtrl,
+                      decoration: InputDecoration(
+                        hintText: 'VD: Cảnh báo mưa to ngập lụt...',
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12)),
+                        prefixIcon: const Icon(Icons.title),
+                      ),
+                      maxLength: 80,
+                      validator: (v) => (v == null || v.isEmpty)
+                          ? 'Vui lòng nhập tiêu đề'
+                          : null,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
 
                   // Nội dung
                   const Text(
@@ -228,15 +468,16 @@ class _AdminBroadcastScreenState extends State<AdminBroadcastScreen>
                   TextFormField(
                     controller: _bodyCtrl,
                     decoration: InputDecoration(
-                      hintText:
-                          'Nhập nội dung chi tiết thông báo muốn gửi đến người dùng...',
+                      hintText: _isPromotion
+                          ? 'Mô tả điều kiện/nội dung ưu đãi...'
+                          : 'Nhập nội dung chi tiết thông báo muốn gửi đến người dùng...',
                       border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12)),
                       alignLabelWithHint: true,
                     ),
                     maxLines: 4,
                     maxLength: 300,
-                    validator: (v) => (v == null || v.isEmpty)
+                    validator: (v) => (v == null || v.trim().isEmpty)
                         ? 'Vui lòng nhập nội dung'
                         : null,
                   ),
@@ -277,50 +518,52 @@ class _AdminBroadcastScreenState extends State<AdminBroadcastScreen>
                   ),
                   const SizedBox(height: 20),
 
-                  // Mức ưu tiên
-                  const Text(
-                    'Mức độ ưu tiên',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      _PriorityRadio(
-                        label: 'Thông thường',
-                        value: 'NORMAL',
-                        color: AppColors.info,
-                        groupValue: _priority,
-                        onChanged: (v) => setState(() => _priority = v),
-                      ),
-                      const SizedBox(width: 12),
-                      _PriorityRadio(
-                        label: 'Quan trọng',
-                        value: 'HIGH',
-                        color: AppColors.warning,
-                        groupValue: _priority,
-                        onChanged: (v) => setState(() => _priority = v),
-                      ),
-                      const SizedBox(width: 12),
-                      _PriorityRadio(
-                        label: 'Khẩn cấp',
-                        value: 'URGENT',
-                        color: AppColors.error,
-                        groupValue: _priority,
-                        onChanged: (v) => setState(() => _priority = v),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
+                  if (!_isPromotion) ...[
+                    const Text(
+                      'Mức độ ưu tiên',
+                      style:
+                          TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        _PriorityRadio(
+                          label: 'Thông thường',
+                          value: 'NORMAL',
+                          color: AppColors.info,
+                          groupValue: _priority,
+                          onChanged: (v) => setState(() => _priority = v),
+                        ),
+                        const SizedBox(width: 12),
+                        _PriorityRadio(
+                          label: 'Quan trọng',
+                          value: 'HIGH',
+                          color: AppColors.warning,
+                          groupValue: _priority,
+                          onChanged: (v) => setState(() => _priority = v),
+                        ),
+                        const SizedBox(width: 12),
+                        _PriorityRadio(
+                          label: 'Khẩn cấp',
+                          value: 'URGENT',
+                          color: AppColors.error,
+                          groupValue: _priority,
+                          onChanged: (v) => setState(() => _priority = v),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                  ],
 
-                  // Preview
-                  _NotificationPreview(
-                    title: _titleCtrl.text,
-                    body: _bodyCtrl.text,
-                    targetGroup: _targetGroup,
-                    priority: _priority,
-                    titleCtrl: _titleCtrl,
-                    bodyCtrl: _bodyCtrl,
-                  ),
+                  if (!_isPromotion)
+                    _NotificationPreview(
+                      title: _titleCtrl.text,
+                      body: _bodyCtrl.text,
+                      targetGroup: _targetGroup,
+                      priority: _priority,
+                      titleCtrl: _titleCtrl,
+                      bodyCtrl: _bodyCtrl,
+                    ),
                   const SizedBox(height: 20),
 
                   // Broadcast button

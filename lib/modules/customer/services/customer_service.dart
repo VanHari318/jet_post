@@ -11,6 +11,7 @@ import '../../../models/driver_model.dart';
 import '../../../models/ride_model.dart';
 import '../../../models/saved_address_model.dart';
 import '../../../models/system_settings_model.dart';
+import '../../user/services/promotion_service.dart';
 
 /// Dịch vụ nghiệp vụ khách hàng (Customer Service)
 /// Độc quyền xử lý: Tính cước, tạo cuốc xe, tạo đơn hàng, quản lý đơn nhận,
@@ -68,6 +69,13 @@ class CustomerService {
     return settings.calculateRidePrice(distanceKm);
   }
 
+  Future<double> applyCustomerPromotion(double fare) async {
+    final promotion = await PromotionService.instance.getActivePromotion(
+      'CUSTOMERS',
+    );
+    return promotion?.customerPriceFor(fare) ?? fare;
+  }
+
   /// Tính cước giao hàng Upfront theo cự ly, khối lượng, hàng dễ vỡ và hỏa tốc
   Future<double> calculateDeliveryPrice(
     double distanceKm, {
@@ -115,6 +123,10 @@ class CustomerService {
         FirebaseService.colRides,
       );
       final newDocRef = ridesRef.doc();
+      final promotion = await PromotionService.instance.getActivePromotion(
+        'CUSTOMERS',
+      );
+      final customerPrice = promotion?.customerPriceFor(price) ?? price;
 
       final ride = RideModel(
         id: newDocRef.id,
@@ -129,7 +141,12 @@ class CustomerService {
         dropoffLng: dropoffLng,
         pickupGeohash: pickupGeohash,
         distanceKm: distanceKm,
-        price: price,
+        price: customerPrice,
+        originalPrice: price,
+        discountAmount: price - customerPrice,
+        appliedPromotionId: promotion?.id,
+        appliedPromotionName: promotion?.promotionName,
+        promoCode: promotion?.promoCode,
         paymentMethod: 'CASH',
         routePolyline: routePolyline,
         status: RideStatus.pendingDriver,
@@ -145,7 +162,8 @@ class CustomerService {
           'rideId': newDocRef.id,
           'pickup': pickupAddress,
           'dropoff': dropoffAddress,
-          'price': price,
+          'price': customerPrice,
+          'discountAmount': price - customerPrice,
         },
       );
 
@@ -195,6 +213,10 @@ class CustomerService {
         FirebaseService.colDeliveries,
       );
       final newDocRef = deliveriesRef.doc();
+      final promotion = await PromotionService.instance.getActivePromotion(
+        'CUSTOMERS',
+      );
+      final customerPrice = promotion?.customerPriceFor(price) ?? price;
 
       final delivery = DeliveryModel(
         id: newDocRef.id,
@@ -219,7 +241,12 @@ class CustomerService {
         isFragile: isFragile,
         isExpress: isExpress,
         payer: payer,
-        price: price,
+        price: customerPrice,
+        originalPrice: price,
+        discountAmount: price - customerPrice,
+        appliedPromotionId: promotion?.id,
+        appliedPromotionName: promotion?.promotionName,
+        promoCode: promotion?.promoCode,
         codAmount: codAmount,
         paymentMethod: 'CASH',
         routePolyline: routePolyline,
@@ -237,7 +264,8 @@ class CustomerService {
           'deliveryId': newDocRef.id,
           'receiverPhone': receiverPhone,
           'handoverOtp': handoverOtp,
-          'price': price,
+          'price': customerPrice,
+          'discountAmount': price - customerPrice,
         },
       );
 

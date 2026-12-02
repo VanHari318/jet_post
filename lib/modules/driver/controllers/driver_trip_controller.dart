@@ -27,6 +27,7 @@ class DriverTripController {
   final ValueNotifier<String?> errorMessage = ValueNotifier(null);
 
   StreamSubscription<DocumentSnapshot>? _tripSub;
+  bool _cancellationReleaseRequested = false;
 
   DriverTripController({
     required this.tripId,
@@ -71,9 +72,21 @@ class DriverTripController {
           (snap) {
             if (!snap.exists) return;
             if (tripType == TripType.ride) {
-              currentRide.value = RideModel.fromFirestore(snap);
+              final ride = RideModel.fromFirestore(snap);
+              currentRide.value = ride;
+              if (ride.status == RideStatus.cancelled &&
+                  !_cancellationReleaseRequested) {
+                _cancellationReleaseRequested = true;
+                unawaited(_releaseDriver());
+              }
             } else {
-              currentDelivery.value = DeliveryModel.fromFirestore(snap);
+              final delivery = DeliveryModel.fromFirestore(snap);
+              currentDelivery.value = delivery;
+              if (delivery.status == DeliveryStatus.cancelled &&
+                  !_cancellationReleaseRequested) {
+                _cancellationReleaseRequested = true;
+                unawaited(_releaseDriver());
+              }
             }
           },
           onError: (e) {
@@ -116,7 +129,11 @@ class DriverTripController {
 
       // Khi hoàn thành → cập nhật lại trạng thái tài xế
       if (nextStatus == RideStatus.completed) {
-        await _releaseDriver();
+        await _releaseDriver(
+          isCompleted: true,
+          fare: ride.originalPrice ?? ride.price,
+          bonus: ride.driverBonus,
+        );
       }
 
       return true;
@@ -180,7 +197,11 @@ class DriverTripController {
 
       // Khi hoàn thành → cập nhật lại trạng thái tài xế
       if (nextStatus == DeliveryStatus.completed) {
-        await _releaseDriver();
+        await _releaseDriver(
+          isCompleted: true,
+          fare: delivery.originalPrice ?? delivery.price,
+          bonus: delivery.driverBonus,
+        );
       }
 
       return true;
@@ -322,7 +343,11 @@ class DriverTripController {
       );
 
       // Giải phóng tài xế sau khi hoàn thành
-      await _releaseDriver();
+      await _releaseDriver(
+        isCompleted: true,
+        fare: delivery.originalPrice ?? delivery.price,
+        bonus: delivery.driverBonus,
+      );
 
       return true;
     } catch (e) {
@@ -408,48 +433,75 @@ class DriverTripController {
   // ── Helper: Giải phóng tài xế sau khi hoàn thành / hủy ──────────────────
 
   /// Đặt lại trạng thái tài xế về rảnh, tăng số chuyến và cộng thu nhập khi hoàn tất
-  Future<void> _releaseDriver() async {
+  Future<void> _releaseDriver({
+    bool isCompleted = false,
+    double fare = 0,
+    double bonus = 0,
+  }) async {
     if (driverUid.isEmpty) return;
     try {
-      final isCompleted = tripType == TripType.ride
-          ? currentRide.value?.status == RideStatus.completed
-          : currentDelivery.value?.status == DeliveryStatus.completed;
-
-      final double tripPrice = tripType == TripType.ride
-          ? (currentRide.value?.price ?? 0.0)
-          : (currentDelivery.value?.price ?? 0.0);
-
       final Map<String, dynamic> updateData = {
         'isBusy': false,
         'activeTripId': null,
         'lastActiveAt': FieldValue.serverTimestamp(),
       };
 
-      // Tăng tổng số chuyến và cộng dồn tiền vào số dư ví tài xế
-      if (isCompleted) {
-        updateData['totalTrips'] = FieldValue.increment(1);
-        if (tripPrice > 0) {
-          updateData['walletBalance'] = FieldValue.increment(tripPrice);
-        }
-      }
-
-      await _firestore.collection('drivers').doc(driverUid).update(updateData);
-
-      // Lưu lịch sử thu nhập vào collection driver_earnings
-      if (isCompleted && tripPrice > 0) {
-        await _firestore.collection('driver_earnings').add({
-          'driverId': driverUid,
-          'tripId': tripId,
-          'tripType': tripType == TripType.ride ? 'ride' : 'delivery',
-          'amount': tripPrice,
-          'description': tripType == TripType.ride
-              ? 'Thu nhập cuốc xe ôm'
-              : 'Thu nhập đơn giao hàng',
-          'createdAt': FieldValue.serverTimestamp(),
+      final driverRef = _firestore.collection('drivers').doc(driverUid);
+      if (!isCompleted) {
+        await _firestore.runTransaction((transaction) async {
+          final driverSnapshot = await transaction.get(driverRef);
+          if (!driverSnapshot.exists ||
+              driverSnapshot.data()?['activeTripId'] != tripId) {
+            return;
+          }
+          transaction.update(driverRef, updateData);
         });
+        return;
       }
+
+      final earningsRef = _firestore
+          .collection('driver_earnings')
+          .doc(
+            '${driverUid}__${tripType == TripType.ride ? 'ride' : 'delivery'}_$tripId',
+          );
+      final totalIncome = fare + bonus;
+
+      await _firestore.runTransaction((transaction) async {
+        final driverSnapshot = await transaction.get(driverRef);
+        if (!driverSnapshot.exists ||
+            driverSnapshot.data()?['activeTripId'] != tripId) {
+          return;
+        }
+        final earningsSnapshot = await transaction.get(earningsRef);
+
+        final completedUpdate = <String, dynamic>{...updateData};
+        if (!earningsSnapshot.exists) {
+          completedUpdate['totalTrips'] = FieldValue.increment(1);
+          completedUpdate['walletBalance'] = FieldValue.increment(totalIncome);
+          transaction.set(earningsRef, {
+            'driverId': driverUid,
+            'tripId': tripId,
+            'tripType': tripType == TripType.ride ? 'ride' : 'delivery',
+            'amount': totalIncome,
+            'baseFare': fare,
+            'promotionBonus': bonus,
+            'description': tripType == TripType.ride
+                ? 'Thu nhập cuốc xe ôm'
+                : 'Thu nhập đơn giao hàng',
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        }
+        transaction.update(driverRef, completedUpdate);
+      });
     } catch (e) {
-      debugPrint('[DriverTripController] Lỗi giải phóng tài xế/thu nhập: $e');
+      AppLogger.error(
+        'DriverTripController',
+        'Không thể cập nhật trạng thái tài xế hoặc ghi nhận thu nhập',
+        e,
+      );
+      errorMessage.value = isCompleted
+          ? 'Chuyến đã hoàn tất nhưng chưa thể cập nhật ví. Vui lòng thử lại.'
+          : 'Không thể cập nhật trạng thái tài xế. Vui lòng thử lại.';
     }
   }
 

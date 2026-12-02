@@ -24,7 +24,8 @@ class DriverContactCard extends StatelessWidget {
   });
 
   Future<void> _makePhoneCall(BuildContext context, String phone) async {
-    if (phone.isEmpty) {
+    final cleanPhone = phone.replaceAll(RegExp(r'[\s\-]'), '');
+    if (cleanPhone.isEmpty) {
       AppDialogs.showError(
         context,
         title: 'Không Có Số Điện Thoại',
@@ -33,11 +34,20 @@ class DriverContactCard extends StatelessWidget {
       return;
     }
 
-    final cleanPhone = phone.replaceAll(RegExp(r'\s+'), '');
-    final uri = Uri.parse('tel:$cleanPhone');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri);
-    } else {
+    final uri = Uri(scheme: 'tel', path: cleanPhone);
+    try {
+      final launched = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched && context.mounted) {
+        AppDialogs.showError(
+          context,
+          title: 'Lỗi Cuộc Gọi',
+          message: 'Không thể mở trình quay số trên thiết bị này.',
+        );
+      }
+    } catch (_) {
       if (context.mounted) {
         AppDialogs.showError(
           context,

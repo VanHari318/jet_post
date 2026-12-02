@@ -627,6 +627,12 @@ class AdminService {
     required String priority, // 'NORMAL' | 'HIGH' | 'URGENT'
     required String adminId,
     DateTime? expiresAt,
+    bool isPromotion = false,
+    String? promotionName,
+    String? discountType,
+    double? discountValue,
+    String? promoCode,
+    DateTime? startsAt,
   }) async {
     await _db.collection('system_notifications').add({
       'title': title,
@@ -636,6 +642,12 @@ class AdminService {
       'createdBy': adminId,
       'createdAt': FieldValue.serverTimestamp(),
       'expiresAt': expiresAt != null ? Timestamp.fromDate(expiresAt) : null,
+      'isPromotion': isPromotion,
+      'promotionName': promotionName,
+      'discountType': discountType,
+      'discountValue': discountValue,
+      'promoCode': promoCode,
+      'startsAt': startsAt != null ? Timestamp.fromDate(startsAt) : null,
     });
   }
 

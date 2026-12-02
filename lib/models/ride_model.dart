@@ -20,6 +20,14 @@ class RideModel {
   final String pickupGeohash; // Mã Geohash quét tài xế
   final double distanceKm; // Quãng đường tính toán (km)
   final double price; // Cước tiền mặt cố định (VNĐ)
+  final double? originalPrice;
+  final double discountAmount;
+  final String? appliedPromotionId;
+  final String? appliedPromotionName;
+  final String? promoCode;
+  final double driverBonus;
+  final String? driverPromotionId;
+  final String? driverPromotionName;
   final String paymentMethod; // Phương thức thanh toán (mặc định: CASH)
   final String? routePolyline; // Chuỗi tọa độ vẽ tuyến đường
   final RideStatus status; // Trạng thái chu trình cuốc xe
@@ -49,6 +57,14 @@ class RideModel {
     required this.pickupGeohash,
     required this.distanceKm,
     required this.price,
+    this.originalPrice,
+    this.discountAmount = 0,
+    this.appliedPromotionId,
+    this.appliedPromotionName,
+    this.promoCode,
+    this.driverBonus = 0,
+    this.driverPromotionId,
+    this.driverPromotionName,
     this.paymentMethod = 'CASH',
     this.routePolyline,
     this.status = RideStatus.pendingDriver,
@@ -81,6 +97,14 @@ class RideModel {
       pickupGeohash: data['pickupGeohash'] as String? ?? '',
       distanceKm: (data['distanceKm'] as num?)?.toDouble() ?? 0.0,
       price: (data['price'] as num?)?.toDouble() ?? 0.0,
+      originalPrice: (data['originalPrice'] as num?)?.toDouble(),
+      discountAmount: (data['discountAmount'] as num?)?.toDouble() ?? 0,
+      appliedPromotionId: data['appliedPromotionId'] as String?,
+      appliedPromotionName: data['appliedPromotionName'] as String?,
+      promoCode: data['promoCode'] as String?,
+      driverBonus: (data['driverBonus'] as num?)?.toDouble() ?? 0,
+      driverPromotionId: data['driverPromotionId'] as String?,
+      driverPromotionName: data['driverPromotionName'] as String?,
       paymentMethod: data['paymentMethod'] as String? ?? 'CASH',
       routePolyline: data['routePolyline'] as String?,
       status: RideStatus.fromFirestore(data['status'] as String?),
@@ -112,6 +136,14 @@ class RideModel {
       'pickupGeohash': pickupGeohash,
       'distanceKm': distanceKm,
       'price': price,
+      'originalPrice': originalPrice ?? price,
+      'discountAmount': discountAmount,
+      'appliedPromotionId': appliedPromotionId,
+      'appliedPromotionName': appliedPromotionName,
+      'promoCode': promoCode,
+      'driverBonus': driverBonus,
+      'driverPromotionId': driverPromotionId,
+      'driverPromotionName': driverPromotionName,
       'paymentMethod': paymentMethod,
       'routePolyline': routePolyline,
       'status': status.toFirestore(),
@@ -121,7 +153,9 @@ class RideModel {
       'reviewComment': reviewComment,
       'createdAt': Timestamp.fromDate(createdAt),
       'acceptedAt': acceptedAt != null ? Timestamp.fromDate(acceptedAt!) : null,
-      'completedAt': completedAt != null ? Timestamp.fromDate(completedAt!) : null,
+      'completedAt': completedAt != null
+          ? Timestamp.fromDate(completedAt!)
+          : null,
     };
   }
 
@@ -137,6 +171,9 @@ class RideModel {
     String? reviewComment,
     DateTime? acceptedAt,
     DateTime? completedAt,
+    double? driverBonus,
+    String? driverPromotionId,
+    String? driverPromotionName,
   }) {
     return RideModel(
       id: id,
@@ -156,6 +193,14 @@ class RideModel {
       pickupGeohash: pickupGeohash,
       distanceKm: distanceKm,
       price: price,
+      originalPrice: originalPrice,
+      discountAmount: discountAmount,
+      appliedPromotionId: appliedPromotionId,
+      appliedPromotionName: appliedPromotionName,
+      promoCode: promoCode,
+      driverBonus: driverBonus ?? this.driverBonus,
+      driverPromotionId: driverPromotionId ?? this.driverPromotionId,
+      driverPromotionName: driverPromotionName ?? this.driverPromotionName,
       paymentMethod: paymentMethod,
       routePolyline: routePolyline,
       status: status ?? this.status,

@@ -115,9 +115,28 @@ class _DirectChatScreenState extends State<DirectChatScreen> {
       return;
     }
 
-    final url = Uri.parse('tel:${widget.targetPhone}');
-    if (await canLaunchUrl(url)) {
-      await launchUrl(url);
+    final cleanPhone = widget.targetPhone!.replaceAll(RegExp(r'[\s\-]'), '');
+    final url = Uri(scheme: 'tel', path: cleanPhone);
+    try {
+      final launched = await launchUrl(
+        url,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched && mounted) {
+        AppDialogs.showError(
+          context,
+          title: 'Lỗi Cuộc Gọi',
+          message: 'Không thể mở trình quay số trên thiết bị này.',
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        AppDialogs.showError(
+          context,
+          title: 'Lỗi Cuộc Gọi',
+          message: 'Không thể mở trình quay số trên thiết bị này.',
+        );
+      }
     }
   }
 

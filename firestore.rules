@@ -1,0 +1,383 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && exists(userPath(request.auth.uid))
+        && get(userPath(request.auth.uid)).data.role == 'admin'
+        && get(userPath(request.auth.uid)).data.isBanned != true;
+    }
+
+    function isDriver() {
+      return signedIn()
+        && exists(userPath(request.auth.uid))
+        && get(userPath(request.auth.uid)).data.role == 'driver'
+        && get(userPath(request.auth.uid)).data.isBanned != true;
+    }
+
+    function ownsRide(data) {
+      return signedIn()
+        && (data.customerId == request.auth.uid
+          || data.driverId == request.auth.uid);
+    }
+
+    function ownsDelivery(data) {
+      return signedIn()
+        && (data.senderId == request.auth.uid
+          || data.driverId == request.auth.uid);
+    }
+
+    function promotionIsActive(promotionId, targetGroup, at) {
+      let promotionPath = /databases/$(database)/documents/system_notifications/$(promotionId);
+      return exists(promotionPath)
+        && get(promotionPath).data.isPromotion == true
+        && (get(promotionPath).data.targetGroup == 'ALL'
+          || get(promotionPath).data.targetGroup == targetGroup)
+        && get(promotionPath).data.startsAt <= at
+        && (get(promotionPath).data.expiresAt == null
+          || get(promotionPath).data.expiresAt > at);
+    }
+
+    function customerDiscountMatches(data, promotionId, fare, discount) {
+      let promotionPath = /databases/$(database)/documents/system_notifications/$(promotionId);
+      let promotion = get(promotionPath).data;
+      let expectedDiscount = promotion.discountType == 'PERCENT'
+        ? fare * promotion.discountValue / 100
+        : (promotion.discountValue > fare ? fare : promotion.discountValue);
+      return promotionIsActive(promotionId, 'CUSTOMERS', data.createdAt)
+        && (promotion.discountType == 'PERCENT'
+          || promotion.discountType == 'VND')
+        && discount >= expectedDiscount - 1
+        && discount <= expectedDiscount + 1
+        && data.price == fare - discount;
+    }
+
+    function driverBonusMatches(data, promotionId, fare, bonus) {
+      let promotionPath = /databases/$(database)/documents/system_notifications/$(promotionId);
+      let promotion = get(promotionPath).data;
+      let expectedBonus = promotion.discountType == 'PERCENT'
+        ? fare * promotion.discountValue / 100
+        : promotion.discountValue;
+      return promotionIsActive(promotionId, 'DRIVERS', data.acceptedAt)
+        && (promotion.discountType == 'PERCENT'
+          || promotion.discountType == 'VND')
+        && bonus >= expectedBonus - 1
+        && bonus <= expectedBonus + 1;
+    }
+
+    function validCustomerFare(data) {
+      let fare = data.get('originalPrice', data.price);
+      let discount = data.get('discountAmount', 0);
+      let promotionId = data.get('appliedPromotionId', null);
+      return fare > 0
+        && data.price >= 0
+        && ((promotionId == null
+            && discount == 0
+            && data.price == fare)
+          || (promotionId is string
+            && customerDiscountMatches(data, promotionId, fare, discount)));
+    }
+
+    function validDriverBonus(data) {
+      let bonus = data.get('driverBonus', 0);
+      let promotionId = data.get('driverPromotionId', null);
+      let fare = data.get('originalPrice', data.price);
+      return bonus >= 0
+        && ((promotionId == null
+            && bonus == 0
+            && data.get('driverPromotionName', null) == null)
+          || (promotionId is string
+            && driverBonusMatches(data, promotionId, fare, bonus)));
+    }
+
+    function earningMatchesTrip(earning, trip, driverId, tripId, tripType) {
+      let fare = trip.get('originalPrice', trip.price);
+      let bonus = trip.get('driverBonus', 0);
+      return trip.driverId == driverId
+        && trip.status == 'COMPLETED'
+        && earning.driverId == driverId
+        && earning.tripId == tripId
+        && earning.tripType == tripType
+        && earning.baseFare == fare
+        && earning.promotionBonus == bonus
+        && earning.amount == fare + bonus;
+    }
+
+    function validRidePayout(driverId) {
+      let tripId = resource.data.activeTripId;
+      let tripPath = /databases/$(database)/documents/rides/$(tripId);
+      let earningPath = /databases/$(database)/documents/driver_earnings/$(driverId)__ride_$(tripId);
+      return tripId is string
+        && exists(tripPath)
+        && existsAfter(earningPath)
+        && earningMatchesTrip(
+          getAfter(earningPath).data,
+          get(tripPath).data,
+          driverId,
+          tripId,
+          'ride'
+        )
+        && request.resource.data.walletBalance
+          == resource.data.walletBalance + getAfter(earningPath).data.amount
+        && request.resource.data.totalTrips == resource.data.totalTrips + 1;
+    }
+
+    function validDeliveryPayout(driverId) {
+      let tripId = resource.data.activeTripId;
+      let tripPath = /databases/$(database)/documents/deliveries/$(tripId);
+      let earningPath = /databases/$(database)/documents/driver_earnings/$(driverId)__delivery_$(tripId);
+      return tripId is string
+        && exists(tripPath)
+        && existsAfter(earningPath)
+        && earningMatchesTrip(
+          getAfter(earningPath).data,
+          get(tripPath).data,
+          driverId,
+          tripId,
+          'delivery'
+        )
+        && request.resource.data.walletBalance
+          == resource.data.walletBalance + getAfter(earningPath).data.amount
+        && request.resource.data.totalTrips == resource.data.totalTrips + 1;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role in ['customer', 'driver']
+        && request.resource.data.isBanned == false;
+      allow update: if isAdmin()
+        || (signedIn()
+          && request.auth.uid == uid
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.isBanned == resource.data.isBanned
+          && request.resource.data.createdAt == resource.data.createdAt);
+      allow delete: if isAdmin();
+
+      match /{nestedCollection}/{document=**} {
+        allow read, write: if signedIn()
+          && (request.auth.uid == uid || isAdmin());
+      }
+    }
+
+    match /drivers/{driverId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.auth.uid == driverId
+        && request.resource.data.status == 'PENDING_APPROVAL'
+        && request.resource.data.walletBalance == 0;
+      allow update: if isAdmin()
+        || (signedIn()
+          && request.auth.uid == driverId
+          && request.resource.data.status == resource.data.status
+          && request.resource.data.walletBalance == resource.data.walletBalance
+          && request.resource.data.totalTrips == resource.data.totalTrips
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'isOnline', 'isBusy', 'activeTripId', 'currentLat', 'currentLng',
+            'geohash', 'heading', 'lastActiveAt'
+          ]))
+        || (signedIn()
+          && request.auth.uid == driverId
+          && request.resource.data.status == resource.data.status
+          && request.resource.data.isBusy == false
+          && request.resource.data.activeTripId == null
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'isBusy', 'activeTripId', 'lastActiveAt', 'walletBalance',
+            'totalTrips'
+          ])
+          && (validRidePayout(driverId) || validDeliveryPayout(driverId)));
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'rating', 'totalReviews'
+        ])
+        && request.resource.data.totalReviews == resource.data.totalReviews + 1
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5;
+      allow delete: if isAdmin();
+    }
+
+    match /rides/{rideId} {
+      allow read: if isAdmin()
+        || ownsRide(resource.data)
+        || (isDriver() && resource.data.status == 'PENDING_DRIVER');
+      allow create: if signedIn()
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.status == 'PENDING_DRIVER'
+        && request.resource.data.driverId == null
+        && validCustomerFare(request.resource.data);
+      allow update: if isAdmin()
+        || (signedIn()
+          && resource.data.customerId == request.auth.uid
+          && request.resource.data.customerId == resource.data.customerId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'cancelReason', 'cancelledBy', 'rating', 'reviewComment'
+          ]))
+        || (isDriver()
+          && ((resource.data.status == 'PENDING_DRIVER'
+                && request.resource.data.driverId == request.auth.uid
+                && request.resource.data.status == 'ACCEPTED'
+                && validDriverBonus(request.resource.data)
+                && request.resource.data.diff(resource.data).affectedKeys()
+                  .hasOnly([
+                    'status', 'driverId', 'driverName', 'driverPhone',
+                    'driverPlate', 'acceptedAt', 'driverBonus',
+                    'driverPromotionId', 'driverPromotionName'
+                  ]))
+            || (resource.data.driverId == request.auth.uid
+                && request.resource.data.driverId == resource.data.driverId
+                && request.resource.data.diff(resource.data).affectedKeys()
+                  .hasOnly([
+                    'status', 'cancelReason', 'cancelledBy', 'completedAt'
+                  ]))));
+      allow delete: if isAdmin();
+    }
+
+    match /deliveries/{deliveryId} {
+      allow read: if isAdmin()
+        || ownsDelivery(resource.data)
+        || (signedIn()
+          && resource.data.receiverPhone == request.auth.token.phone_number)
+        || (isDriver() && resource.data.status == 'PENDING_DRIVER');
+      allow create: if signedIn()
+        && request.resource.data.senderId == request.auth.uid
+        && request.resource.data.status == 'PENDING_DRIVER'
+        && request.resource.data.driverId == null
+        && validCustomerFare(request.resource.data);
+      allow update: if isAdmin()
+        || (signedIn()
+          && resource.data.senderId == request.auth.uid
+          && request.resource.data.senderId == resource.data.senderId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'cancelReason', 'cancelledBy', 'rating', 'reviewComment'
+          ]))
+        || (isDriver()
+          && ((resource.data.status == 'PENDING_DRIVER'
+                && request.resource.data.driverId == request.auth.uid
+                && request.resource.data.status == 'ACCEPTED'
+                && validDriverBonus(request.resource.data)
+                && request.resource.data.diff(resource.data).affectedKeys()
+                  .hasOnly([
+                    'status', 'driverId', 'driverName', 'driverPhone',
+                    'driverPlate', 'acceptedAt', 'driverBonus',
+                    'driverPromotionId', 'driverPromotionName'
+                  ]))
+            || (resource.data.driverId == request.auth.uid
+                && request.resource.data.driverId == resource.data.driverId
+                && request.resource.data.diff(resource.data).affectedKeys()
+                  .hasOnly([
+                    'status', 'cancelReason', 'cancelledBy', 'deliveredAt',
+                    'pickupPhotoUrl', 'podPhotoUrl'
+                  ]))));
+      allow delete: if isAdmin();
+    }
+
+    match /system_notifications/{notificationId} {
+      allow read: if signedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /system_settings/{settingId} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /user_notifications/{notificationId} {
+      allow read: if signedIn()
+        && (resource == null
+          || resource.data.recipientUid == request.auth.uid
+          || isAdmin());
+      allow create: if signedIn()
+        && (request.resource.data.recipientUid is string);
+      allow update, delete: if isAdmin()
+        || (signedIn()
+          && resource.data.recipientUid == request.auth.uid);
+    }
+
+    match /user_notification_reads/{readId} {
+      allow read: if signedIn()
+        && (resource.data.recipientUid == request.auth.uid || isAdmin());
+      allow create, update: if signedIn()
+        && request.resource.data.recipientUid == request.auth.uid;
+      allow delete: if isAdmin()
+        || (signedIn() && resource.data.recipientUid == request.auth.uid);
+    }
+
+    match /conversations/{conversationId} {
+      allow read: if signedIn()
+        && (resource == null
+          || request.auth.uid in resource.data.participants);
+      allow create: if signedIn()
+        && request.auth.uid in request.resource.data.participants;
+      allow update: if signedIn()
+        && request.auth.uid in resource.data.participants
+        && request.resource.data.participants == resource.data.participants;
+      allow delete: if isAdmin();
+
+      match /messages/{messageId} {
+        allow read: if signedIn()
+          && request.auth.uid in get(
+            /databases/$(database)/documents/conversations/$(conversationId)
+          ).data.participants;
+        allow create: if signedIn()
+          && request.auth.uid in get(
+            /databases/$(database)/documents/conversations/$(conversationId)
+          ).data.participants
+          && request.resource.data.senderId == request.auth.uid;
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    match /driver_earnings/{earningId} {
+      allow read: if isAdmin()
+        || (signedIn()
+          && (earningId.matches('^' + request.auth.uid + '__.*')
+            || resource.data.driverId == request.auth.uid));
+      allow create: if signedIn()
+        && request.resource.data.driverId == request.auth.uid
+        && request.resource.data.tripId is string
+        && (request.resource.data.tripType == 'ride'
+          || request.resource.data.tripType == 'delivery')
+        && get(
+          /databases/$(database)/documents/drivers/$(request.auth.uid)
+        ).data.activeTripId == request.resource.data.tripId
+        && get(
+          /databases/$(database)/documents/drivers/$(request.auth.uid)
+        ).data.isBusy == true
+        && ((request.resource.data.tripType == 'ride'
+            && earningMatchesTrip(
+              request.resource.data,
+              get(/databases/$(database)/documents/rides/$(request.resource.data.tripId)).data,
+              request.auth.uid,
+              request.resource.data.tripId,
+              'ride'
+            ))
+          || (request.resource.data.tripType == 'delivery'
+            && earningMatchesTrip(
+              request.resource.data,
+              get(/databases/$(database)/documents/deliveries/$(request.resource.data.tripId)).data,
+              request.auth.uid,
+              request.resource.data.tripId,
+              'delivery'
+            )));
+      allow update, delete: if isAdmin();
+    }
+
+    match /admin_audit_logs/{logId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

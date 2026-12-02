@@ -12,8 +12,7 @@ class NotificationService {
   static const String orderReadType = 'order';
   static const String _readStatesCollection = 'user_notification_reads';
 
-  String readKey(String type, String notificationId) =>
-      '$type:$notificationId';
+  String readKey(String type, String notificationId) => '$type:$notificationId';
 
   Stream<Set<String>> watchReadNotificationKeys(String uid) {
     return FirebaseService.firestore
@@ -56,8 +55,10 @@ class NotificationService {
               .map(SystemNotificationModel.fromFirestore)
               .where(
                 (notification) =>
-                    notification.expiresAt == null ||
-                    notification.expiresAt!.isAfter(DateTime.now()),
+                    (notification.startsAt == null ||
+                        !notification.startsAt!.isAfter(DateTime.now())) &&
+                    (notification.expiresAt == null ||
+                        notification.expiresAt!.isAfter(DateTime.now())),
               )
               .toList();
           notifications.sort((a, b) => b.createdAt.compareTo(a.createdAt));

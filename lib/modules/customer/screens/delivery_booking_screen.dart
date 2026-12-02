@@ -84,6 +84,8 @@ class _DeliveryBookingScreenState extends State<DeliveryBookingScreen> {
   double _distanceKm = 0.0;
   double _durationMinutes = 0.0;
   double _estimatedPrice = 0.0;
+  double _baseEstimatedPrice = 0.0;
+  double _promotionSavings = 0.0;
   bool _isCalculatingRoute = false;
   bool _isSubmitting = false;
 
@@ -188,13 +190,17 @@ class _DeliveryBookingScreenState extends State<DeliveryBookingScreen> {
         isExpress: _isExpress,
         packageSurcharge: _packageSurcharge,
       );
+      final discountedPrice = await CustomerService.instance
+          .applyCustomerPromotion(price);
 
       if (!mounted) return;
 
       setState(() {
         _distanceKm = result.distanceKm;
         _durationMinutes = result.durationMinutes;
-        _estimatedPrice = price;
+        _baseEstimatedPrice = price;
+        _estimatedPrice = discountedPrice;
+        _promotionSavings = price - discountedPrice;
         _isCalculatingRoute = false;
       });
     } catch (e) {
@@ -426,7 +432,7 @@ class _DeliveryBookingScreenState extends State<DeliveryBookingScreen> {
         isFragile: _isFragile,
         isExpress: _isExpress,
         payer: _payer,
-        price: _estimatedPrice,
+        price: _baseEstimatedPrice,
         codAmount: codAmount,
       );
 
@@ -455,6 +461,8 @@ class _DeliveryBookingScreenState extends State<DeliveryBookingScreen> {
       _distanceKm = 0.0;
       _durationMinutes = 0.0;
       _estimatedPrice = 0.0;
+      _baseEstimatedPrice = 0.0;
+      _promotionSavings = 0.0;
       _weightKg = 1.0;
       _isFragile = false;
       _isExpress = false;
@@ -756,6 +764,8 @@ class _DeliveryBookingScreenState extends State<DeliveryBookingScreen> {
                                 _dropoffAddress = null;
                                 _distanceKm = 0.0;
                                 _estimatedPrice = 0.0;
+                                _baseEstimatedPrice = 0.0;
+                                _promotionSavings = 0.0;
                                 _showSuggestions = false;
                                 _placeSearchResults = [];
                               });
@@ -1382,6 +1392,20 @@ class _DeliveryBookingScreenState extends State<DeliveryBookingScreen> {
                   ),
               ],
             ),
+            if (_promotionSavings > 0) ...[
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  'Đã áp dụng ưu đãi: -${CurrencyFormatter.format(_promotionSavings)}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.success,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,

@@ -318,7 +318,7 @@ class _DriverIncomeScreenState extends State<DriverIncomeScreen>
                   ),
                 ),
                 Text(
-                  '+${CurrencyFormatter.format(ride.price)}',
+                  '+${CurrencyFormatter.format((ride.originalPrice ?? ride.price) + ride.driverBonus)}',
                   style: const TextStyle(
                     fontWeight: FontWeight.w800,
                     fontSize: 14,
@@ -479,7 +479,7 @@ class _DriverIncomeScreenState extends State<DriverIncomeScreen>
                   ),
                 ),
                 Text(
-                  '+${CurrencyFormatter.format(delivery.price)}',
+                  '+${CurrencyFormatter.format((delivery.originalPrice ?? delivery.price) + delivery.driverBonus)}',
                   style: const TextStyle(
                     fontWeight: FontWeight.w800,
                     fontSize: 14,

@@ -139,6 +139,12 @@ class AdminController {
     required String priority,
     required String adminId,
     DateTime? expiresAt,
+    bool isPromotion = false,
+    String? promotionName,
+    String? discountType,
+    double? discountValue,
+    String? promoCode,
+    DateTime? startsAt,
   }) =>
       _service.broadcastNotification(
         title: title,
@@ -147,6 +153,12 @@ class AdminController {
         priority: priority,
         adminId: adminId,
         expiresAt: expiresAt,
+        isPromotion: isPromotion,
+        promotionName: promotionName,
+        discountType: discountType,
+        discountValue: discountValue,
+        promoCode: promoCode,
+        startsAt: startsAt,
       );
   Stream<List<SystemNotificationModel>> watchBroadcastHistory() =>
       _service.watchBroadcastHistory();

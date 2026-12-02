@@ -11,6 +11,7 @@ import '../../../core/constants/app_enums.dart';
 import '../../../core/utils/geohash_util.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../user/services/user_service.dart';
+import '../../user/services/promotion_service.dart';
 import '../../user/services/notification_service.dart';
 
 /// Controller chính của màn hình chờ đơn tài xế (Driver Dashboard)
@@ -37,9 +38,13 @@ class DriverDashboardController {
 
   // ── Subscriptions Firestore realtime ─────────────────────────────────────
   StreamSubscription<DocumentSnapshot>? _driverSub;
+  StreamSubscription<DocumentSnapshot>? _activeRideSub;
+  StreamSubscription<DocumentSnapshot>? _activeDeliverySub;
   StreamSubscription<QuerySnapshot>? _ridesSub;
   StreamSubscription<QuerySnapshot>? _deliveriesSub;
+  String? _activeStatusTripId;
   int _availableOrdersRequestId = 0;
+  bool _isDisposed = false;
 
   String get _uid => _auth.currentUser?.uid ?? '';
   String get driverUid => _uid;
@@ -82,6 +87,12 @@ class DriverDashboardController {
               driverModel.value = driver;
               isOnline.value = driver.isOnline;
 
+              if (driver.isBusy && driver.activeTripId != null) {
+                _listenForActiveTripCancellation(driver.activeTripId!);
+              } else {
+                _stopListeningForActiveTrip();
+              }
+
               // Khi tài xế online → bắt đầu lắng nghe đơn mới
               if (driver.isOnline && !driver.isBusy) {
                 _startListeningOrders();
@@ -95,6 +106,99 @@ class DriverDashboardController {
             errorMessage.value = 'Lỗi đồng bộ dữ liệu tài xế.';
           },
         );
+  }
+
+  void _listenForActiveTripCancellation(String tripId) {
+    if (_activeStatusTripId == tripId) return;
+    _stopListeningForActiveTrip();
+    _activeStatusTripId = tripId;
+
+    _activeRideSub = _firestore
+        .collection('rides')
+        .doc(tripId)
+        .snapshots()
+        .listen(
+          (snapshot) {
+            final data = snapshot.data();
+            if (snapshot.exists &&
+                data?['driverId'] == _uid &&
+                data?['status'] == RideStatus.cancelled.toFirestore()) {
+              unawaited(_releaseDriverAfterCancellation(tripId));
+            }
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            _reportActiveTripListenerError(error, stackTrace);
+          },
+        );
+    _activeDeliverySub = _firestore
+        .collection('deliveries')
+        .doc(tripId)
+        .snapshots()
+        .listen(
+          (snapshot) {
+            final data = snapshot.data();
+            if (snapshot.exists &&
+                data?['driverId'] == _uid &&
+                data?['status'] == DeliveryStatus.cancelled.toFirestore()) {
+              unawaited(_releaseDriverAfterCancellation(tripId));
+            }
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            _reportActiveTripListenerError(error, stackTrace);
+          },
+        );
+  }
+
+  void _reportActiveTripListenerError(Object error, StackTrace stackTrace) {
+    AppLogger.error(
+      'DriverDashboardController',
+      'Không thể theo dõi trạng thái chuyến đang làm',
+      error,
+      stackTrace,
+    );
+    if (!_isDisposed) {
+      errorMessage.value = 'Không thể cập nhật trạng thái chuyến đang làm.';
+    }
+  }
+
+  Future<void> _releaseDriverAfterCancellation(String tripId) async {
+    if (_uid.isEmpty) return;
+    final driverRef = _firestore.collection('drivers').doc(_uid);
+    try {
+      await _firestore.runTransaction((transaction) async {
+        final driverSnapshot = await transaction.get(driverRef);
+        final driverData = driverSnapshot.data();
+        if (!driverSnapshot.exists ||
+            driverData?['activeTripId'] != tripId ||
+            driverData?['isBusy'] != true) {
+          return;
+        }
+        transaction.update(driverRef, {
+          'isBusy': false,
+          'activeTripId': null,
+          'lastActiveAt': FieldValue.serverTimestamp(),
+        });
+      });
+    } catch (error, stackTrace) {
+      AppLogger.error(
+        'DriverDashboardController',
+        'Không thể giải phóng tài xế sau khi đơn bị hủy',
+        error,
+        stackTrace,
+      );
+      if (!_isDisposed) {
+        errorMessage.value =
+            'Đơn đã bị hủy nhưng chưa thể cập nhật trạng thái tài xế.';
+      }
+    }
+  }
+
+  void _stopListeningForActiveTrip() {
+    unawaited(_activeRideSub?.cancel());
+    _activeRideSub = null;
+    unawaited(_activeDeliverySub?.cancel());
+    _activeDeliverySub = null;
+    _activeStatusTripId = null;
   }
 
   /// Bắt đầu lắng nghe đơn xe ôm và giao hàng đang chờ tài xế
@@ -341,6 +445,11 @@ class DriverDashboardController {
     try {
       final rideRef = _firestore.collection('rides').doc(ride.id);
       final driverRef = _firestore.collection('drivers').doc(_uid);
+      final promotion = await PromotionService.instance.getActivePromotion(
+        'DRIVERS',
+      );
+      final driverBonus =
+          promotion?.adjustmentFor(ride.originalPrice ?? ride.price) ?? 0;
 
       await _firestore.runTransaction((transaction) async {
         final rideSnap = await transaction.get(rideRef);
@@ -352,14 +461,22 @@ class DriverDashboardController {
           throw 'Đơn hàng này đã được tài xế khác tiếp nhận!';
         }
 
-        transaction.update(rideRef, {
+        final rideUpdate = <String, dynamic>{
           'status': RideStatus.accepted.toFirestore(),
           'driverId': _uid,
           'driverName': user?.fullName ?? driver.id,
           'driverPhone': user?.phone ?? '',
           'driverPlate': driver.plateNumber,
           'acceptedAt': FieldValue.serverTimestamp(),
-        });
+        };
+        if (promotion != null) {
+          rideUpdate.addAll({
+            'driverBonus': driverBonus,
+            'driverPromotionId': promotion.id,
+            'driverPromotionName': promotion.promotionName,
+          });
+        }
+        transaction.update(rideRef, rideUpdate);
 
         transaction.update(driverRef, {
           'isBusy': true,
@@ -403,6 +520,12 @@ class DriverDashboardController {
     try {
       final deliveryRef = _firestore.collection('deliveries').doc(delivery.id);
       final driverRef = _firestore.collection('drivers').doc(_uid);
+      final promotion = await PromotionService.instance.getActivePromotion(
+        'DRIVERS',
+      );
+      final driverBonus =
+          promotion?.adjustmentFor(delivery.originalPrice ?? delivery.price) ??
+          0;
 
       await _firestore.runTransaction((transaction) async {
         final delSnap = await transaction.get(deliveryRef);
@@ -414,14 +537,22 @@ class DriverDashboardController {
           throw 'Đơn hàng này đã được tài xế khác tiếp nhận!';
         }
 
-        transaction.update(deliveryRef, {
+        final deliveryUpdate = <String, dynamic>{
           'status': DeliveryStatus.accepted.toFirestore(),
           'driverId': _uid,
           'driverName': user?.fullName ?? driver.id,
           'driverPhone': user?.phone ?? '',
           'driverPlate': driver.plateNumber,
           'acceptedAt': FieldValue.serverTimestamp(),
-        });
+        };
+        if (promotion != null) {
+          deliveryUpdate.addAll({
+            'driverBonus': driverBonus,
+            'driverPromotionId': promotion.id,
+            'driverPromotionName': promotion.promotionName,
+          });
+        }
+        transaction.update(deliveryRef, deliveryUpdate);
 
         transaction.update(driverRef, {
           'isBusy': true,
@@ -494,7 +625,9 @@ class DriverDashboardController {
 
   // ── Dọn dẹp tài nguyên khi widget bị dispose ─────────────────────────────
   void dispose() {
+    _isDisposed = true;
     _driverSub?.cancel();
+    _stopListeningForActiveTrip();
     _ridesSub?.cancel();
     _deliveriesSub?.cancel();
     isLoading.dispose();

@@ -658,7 +658,9 @@ class _DriverTripScreenState extends State<DriverTripScreen> {
                       dropoffLat: ride.dropoffLat,
                       dropoffLng: ride.dropoffLng,
                       distanceKm: ride.distanceKm,
-                      price: ride.price,
+                      price: ride.originalPrice ?? ride.price,
+                      driverBonus: ride.driverBonus,
+                      driverPromotionName: ride.driverPromotionName,
                     ),
             )
           else
@@ -676,7 +678,9 @@ class _DriverTripScreenState extends State<DriverTripScreen> {
                       dropoffLat: delivery.dropoffLat,
                       dropoffLng: delivery.dropoffLng,
                       distanceKm: delivery.distanceKm,
-                      price: delivery.price,
+                      price: delivery.originalPrice ?? delivery.price,
+                      driverBonus: delivery.driverBonus,
+                      driverPromotionName: delivery.driverPromotionName,
                     ),
             ),
 

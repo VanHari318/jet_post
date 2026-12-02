@@ -55,6 +55,8 @@ class _RideBookingScreenState extends State<RideBookingScreen>
   double _distanceKm = 0.0;
   double _durationMinutes = 0.0;
   double _estimatedPrice = 0.0;
+  double _baseEstimatedPrice = 0.0;
+  double _promotionSavings = 0.0;
 
   bool _isLoadingLocation = true;
   bool _isCalculatingRoute = false;
@@ -220,6 +222,8 @@ class _RideBookingScreenState extends State<RideBookingScreen>
 
       final price = await CustomerService.instance
           .calculateRidePrice(result.distanceKm);
+      final discountedPrice = await CustomerService.instance
+          .applyCustomerPromotion(price);
 
       if (!mounted) return;
 
@@ -227,7 +231,9 @@ class _RideBookingScreenState extends State<RideBookingScreen>
         _routePolyline = result.polylinePoints;
         _distanceKm = result.distanceKm;
         _durationMinutes = result.durationMinutes;
-        _estimatedPrice = price;
+        _baseEstimatedPrice = price;
+        _estimatedPrice = discountedPrice;
+        _promotionSavings = price - discountedPrice;
         _isCalculatingRoute = false;
       });
 
@@ -488,7 +494,7 @@ class _RideBookingScreenState extends State<RideBookingScreen>
         dropoffLat: _dropoffLatLng!.latitude,
         dropoffLng: _dropoffLatLng!.longitude,
         distanceKm: _distanceKm,
-        price: _estimatedPrice,
+        price: _baseEstimatedPrice,
       );
 
       setState(() {
@@ -956,6 +962,8 @@ class _RideBookingScreenState extends State<RideBookingScreen>
                                       _routePolyline = [];
                                       _distanceKm = 0.0;
                                       _estimatedPrice = 0.0;
+                                      _baseEstimatedPrice = 0.0;
+                                      _promotionSavings = 0.0;
                                       _showSuggestions = false;
                                       _placeSearchResults = [];
                                     });
@@ -1378,6 +1386,20 @@ class _RideBookingScreenState extends State<RideBookingScreen>
                               ),
                       ],
                     ),
+                    if (_promotionSavings > 0) ...[
+                      const SizedBox(height: 4),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          'Đã áp dụng ưu đãi: -${CurrencyFormatter.format(_promotionSavings)}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.success,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 14),
                     const Divider(height: 1),
                     const SizedBox(height: 12),
